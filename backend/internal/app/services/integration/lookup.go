@@ -2,10 +2,6 @@ package integration
 
 import (
 	"context"
-
-	"api-server/internal/constants"
-	"api-server/internal/domain"
-	"api-server/internal/pkg/phone"
 )
 
 // LookupResult is the employee detail the chatbot double-checks against what
@@ -25,14 +21,9 @@ type LookupResult struct {
 // the linked user row because employees.mobile/cccd is authoritative for
 // employees (the user row may carry a legacy copy or none).
 //
-// A malformed number is a 400 (validation). Any resolution failure — not found
-// or ambiguous — is reported as found=false, never as an error, so the chatbot
-// gets a uniform answer.
+// Any resolution failure — not found or ambiguous — is reported as
+// found=false, never as an error, so the chatbot gets a uniform answer.
 func (s *Service) LookupEmployee(ctx context.Context, rawPhone string) (*LookupResult, error) {
-	if _, err := phone.NormalizeVietnameseMobile(rawPhone); err != nil {
-		return nil, domain.NewValidationError(constants.MsgIntegrationPhoneInvalidVN)
-	}
-
 	u, emp, err := s.resolveAccount(ctx, rawPhone)
 	if err != nil {
 		return &LookupResult{Found: false}, nil

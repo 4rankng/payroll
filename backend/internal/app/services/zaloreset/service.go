@@ -140,12 +140,8 @@ func (s *Service) RequestReset(ctx context.Context, mobile string) (string, erro
 		}
 	}
 
-	// An unparseable value can never be a stored account number, and the ZNS
-	// dispatch needs the canonical form back.
-	recipient, err := phone.NormalizeVietnameseMobile(mobile)
-	if err != nil {
-		return s.dummy(ctx)
-	}
+	// The ZNS dispatch needs the canonical form back.
+	recipient := phone.NormalizeVietnameseMobile(mobile)
 
 	u, err := s.resolveUserByMobile(ctx, mobile)
 	if err != nil {

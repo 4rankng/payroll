@@ -147,15 +147,13 @@ type ResetResult struct {
 
 // RequestOTP resolves the phone to an account and synchronously dispatches a
 // Zalo ZNS OTP, reporting explicitly whether the account existed and whether
-// delivery succeeded. Phone normalization happens before the enabled check so a
-// disabled OA never masks a malformed number.
+// delivery succeeded. Phone normalization happens before the enabled check so
+// a disabled OA never masks the lookup; an unknown number resolves downstream
+// to the same not-found result as any other.
 func (s *Service) RequestOTP(ctx context.Context, rawPhone string) (*RequestResult, error) {
-	recipient, err := phone.NormalizeVietnameseMobile(rawPhone)
-	if err != nil {
-		return nil, domain.NewValidationError(constants.MsgIntegrationPhoneInvalidVN)
-	}
+	recipient := phone.NormalizeVietnameseMobile(rawPhone)
 
-	// Hot-check the admin toggle after the phone check.
+	// Hot-check the admin toggle after normalization.
 	if s.enabled != nil {
 		if on, _ := s.enabled.IsEnabled(ctx); !on {
 			return &RequestResult{Found: true, FailureReason: FailureZaloDisabled}, nil

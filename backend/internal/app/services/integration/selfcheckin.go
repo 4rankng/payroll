@@ -180,12 +180,9 @@ func NewSelfCheckinService(
 // active assignments on supported projects (check-in state, pending change,
 // geofence target, shift windows) so the conversation needs one round-trip.
 func (s *SelfCheckinService) SelfCheckinOTP(ctx context.Context, rawPhone string) (*SelfCheckinRequestResult, error) {
-	recipient, err := phone.NormalizeVietnameseMobile(rawPhone)
-	if err != nil {
-		return nil, domain.NewValidationError(constants.MsgIntegrationPhoneInvalidVN)
-	}
+	recipient := phone.NormalizeVietnameseMobile(rawPhone)
 
-	// Hot-check the admin toggle after the phone check.
+	// Hot-check the admin toggle after normalization.
 	if s.enabled != nil {
 		if on, _ := s.enabled.IsEnabled(ctx); !on {
 			return &SelfCheckinRequestResult{Found: true, FailureReason: FailureZaloDisabled}, nil

@@ -296,13 +296,21 @@ func TestRequestOTPDisabledReportsZaloDisabled(t *testing.T) {
 	}
 }
 
-func TestRequestOTPInvalidPhone(t *testing.T) {
+func TestRequestOTPGarbagePhoneIsNotFound(t *testing.T) {
 	sender := &fakeSender{}
 	svc, _, _ := newFixture(t, sender, nil)
 
-	_, err := svc.RequestOTP(context.Background(), "034090005032")
-	if !domain.IsValidationError(err) {
-		t.Fatalf("err = %v, want validation error", err)
+	// No format gate: a non-account value resolves like any other unknown
+	// number — not-found, no ZNS dispatch, no validation error.
+	res, err := svc.RequestOTP(context.Background(), "034090005032")
+	if err != nil {
+		t.Fatalf("RequestOTP: %v", err)
+	}
+	if res.Found || res.FailureReason != FailureAccountNotFound {
+		t.Fatalf("res = %+v, want not-found", res)
+	}
+	if sender.calls != 0 {
+		t.Fatalf("sender called for unknown account")
 	}
 }
 
@@ -379,7 +387,7 @@ func TestLookupEmployeePrefersEmployeeRecord(t *testing.T) {
 	}
 }
 
-func TestLookupEmployeeUnknownAndInvalid(t *testing.T) {
+func TestLookupEmployeeUnknownOrGarbagePhone(t *testing.T) {
 	sender := &fakeSender{}
 	svc, _, _ := newFixture(t, sender, nil)
 	ctx := context.Background()
@@ -392,8 +400,14 @@ func TestLookupEmployeeUnknownAndInvalid(t *testing.T) {
 		t.Fatalf("expected found=false")
 	}
 
-	if _, err := svc.LookupEmployee(ctx, "034090005032"); !domain.IsValidationError(err) {
-		t.Fatalf("invalid phone err = %v, want validation error", err)
+	// No format gate: a non-account value resolves like any other unknown
+	// number — found=false, never an error.
+	res, err = svc.LookupEmployee(ctx, "034090005032")
+	if err != nil {
+		t.Fatalf("garbage phone: %v", err)
+	}
+	if res.Found {
+		t.Fatalf("garbage phone: expected found=false")
 	}
 }
 
