@@ -154,7 +154,7 @@ func (s *AttendanceService) CheckOut(ctx context.Context, employeeID uint, geo d
 		// earning stays pending before it becomes advanceable. The
 		// earning stays parked on the attendance row (earning_amount, persisted
 		// above) with quota_credited_at = NULL; the credit task banks it later via
-		// CreditAttendanceQuota, which derives forMonth from the check-out date and
+		// CreditAttendanceQuota, which derives forMonth from the work date and
 		// is idempotent on quota_credited_at. Enqueued after-commit so the task can
 		// only fire once the attendance row is durable. A lost task is recovered by
 		// the periodic CreditOverduePendingQuota sweep.

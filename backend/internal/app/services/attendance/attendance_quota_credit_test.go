@@ -136,7 +136,7 @@ func TestCreditAttendanceQuotaUsesConfiguredPercent(t *testing.T) {
 func TestCreditAttendanceQuotaMonthBoundary(t *testing.T) {
 	loc := clock.DefaultLocation
 	// Checkout at 31-Jul 23:55; the 24h timer fires in August. The earning must
-	// land in July's quota (the check-out month), not August's.
+	// land in July's quota (the work date), not August's.
 	co := time.Date(2026, 7, 31, 23, 55, 0, 0, loc)
 	earn := int64(300000)
 	att := &domain.Attendance{
@@ -161,10 +161,47 @@ func TestCreditAttendanceQuotaMonthBoundary(t *testing.T) {
 		t.Fatalf("credit returned error: %v", err)
 	}
 	if got := advRepo.salaryFor(123, "2026-07"); got != 300000 {
-		t.Fatalf("expected 300000 credited to check-out month 2026-07, got %d", got)
+		t.Fatalf("expected 300000 credited to work-date month 2026-07, got %d", got)
 	}
 	if got := advRepo.salaryFor(123, "2026-08"); got != 0 {
 		t.Fatalf("expected nothing credited to credit-time month 2026-08, got %d", got)
+	}
+}
+
+func TestCreditAttendanceQuotaNightShiftCreditsWorkDateMonth(t *testing.T) {
+	loc := clock.DefaultLocation
+	// Night shift: works the night of 30-Nov, checks out 08:04 on 1-Dec. The
+	// earning belongs to November's quota (the work date), not the check-out's
+	// December — this is the exact report that night-of-month-end shifts jump
+	// into the next month's money.
+	co := time.Date(2026, 12, 1, 8, 4, 0, 0, loc)
+	earn := int64(315000)
+	att := &domain.Attendance{
+		ID:            9,
+		ProjectID:     58,
+		EmployeeID:    499,
+		Date:          time.Date(2026, 11, 30, 0, 0, 0, 0, loc),
+		CheckInTime:   time.Date(2026, 11, 30, 19, 29, 0, 0, loc),
+		CheckOutTime:  &co,
+		EarningAmount: &earn,
+	}
+	repo := &fakeAttendanceRepo{byID: att}
+	advRepo := &fakeAdvancePaymentRepo{}
+	svc := &AttendanceService{
+		attendanceRepo:     repo,
+		advancePaymentRepo: advRepo,
+		transactionManager: &fakeTransactionManager{},
+		clock:              clock.NewFake(co),
+	}
+
+	if _, err := svc.CreditAttendanceQuota(context.Background(), 9); err != nil {
+		t.Fatalf("credit returned error: %v", err)
+	}
+	if got := advRepo.salaryFor(499, "2026-11"); got != 315000 {
+		t.Fatalf("expected 315000 credited to work-date month 2026-11, got %d", got)
+	}
+	if got := advRepo.salaryFor(499, "2026-12"); got != 0 {
+		t.Fatalf("expected nothing credited to check-out month 2026-12, got %d", got)
 	}
 }
 

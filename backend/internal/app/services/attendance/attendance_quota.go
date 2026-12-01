@@ -21,10 +21,12 @@ import (
 // only banks the earning if the claim succeeded. Two concurrent credits for the
 // same attendance serialize on the row lock; the loser's MarkQuotaCredited
 // returns RowsAffected=0 and skips the bank, so the earning is never double-
-// counted. forMonth is derived from the check-out DATE (not credit-time now) so
-// a check-out near month-end credits to the correct month even when its hold
-// crosses into the next month. Returns true when this call banked a
-// credit, false for a no-op (already credited / nothing to credit / not found).
+// counted. forMonth is derived from the work date (the attendance's check-in
+// date, not credit-time now) so a check-out near month-end — or a night shift
+// that checks out the next calendar day — credits to the correct month even
+// when the credit itself happens in the next month. Returns true when this
+// call banked a credit, false for a no-op (already credited / nothing to
+// credit / not found).
 func (s *AttendanceService) CreditAttendanceQuota(ctx context.Context, attendanceID uint) (bool, error) {
 	return s.creditAttendanceQuota(ctx, attendanceID, false)
 }
@@ -118,15 +120,13 @@ func (s *AttendanceService) creditAttendanceQuota(ctx context.Context, attendanc
 			return nil
 		}
 
-		// Derive the salary month from the work date, not credit-time now: a
-		// A check-out near month end can credit in the next month but belongs to
-		// its original quota month.
-		effective := att.Date
-		if att.CheckOutTime != nil {
-			effective = *att.CheckOutTime
-		}
-		forMonth := effective.Format("2006-01")
-		uploadDate := effective.Format("2006-01-02")
+		// Derive the salary month from the work date (the attendance's check-in
+		// date), not from credit-time now or the check-out timestamp: a night
+		// shift checks out the next calendar day but still belongs to its work
+		// date's quota month, and a month-end hold spilling into the next month
+		// must not move the earning either.
+		forMonth := att.Date.Format("2006-01")
+		uploadDate := att.Date.Format("2006-01-02")
 
 		aps, err := s.advancePaymentRepo.GetByEmployeeAndMonth(txCtx, uint64(att.EmployeeID), forMonth)
 		if err != nil {
