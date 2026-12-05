@@ -153,9 +153,12 @@ var keywords = []Keyword{
 	{"NCB", "Quốc Dân (NCB)"},
 	{"QUOCDAN", "Quốc Dân (NCB)"},
 
-	// LPBank (Lộc Phát Việt Nam)
+	// LPBank (Lộc Phát Việt Nam) — OnePay statements export the legacy
+	// LienVietPostBank name for SWIFT LVBKVNVX
 	{"LPB", "Ngân hàng Thương mại Cổ phần Lộc Phát Việt Nam (LPB)"},
 	{"LPBANK", "Ngân hàng Thương mại Cổ phần Lộc Phát Việt Nam (LPB)"},
+	{"LIENVIETPOSTBANK", "Ngân hàng Thương mại Cổ phần Lộc Phát Việt Nam (LPB)"},
+	{"LIENVIET", "Ngân hàng Thương mại Cổ phần Lộc Phát Việt Nam (LPB)"},
 
 	// MBV (Ngân hàng TNHH MTV Việt Nam Hiện Đại)
 	{"MBV", "Ngân hàng TNHH MTV Việt Nam Hiện Đại (MBV)"},
