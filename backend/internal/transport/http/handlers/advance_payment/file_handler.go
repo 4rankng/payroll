@@ -631,13 +631,29 @@ func (h *AdvancePaymentHandler) ExportAdvancePayments(c *gin.Context) {
 		toDate = time.Date(now.Year(), now.Month(), now.Day(), 23, 59, 59, 0, now.Location())
 	}
 
+	// The transfer batch defaults to the server-derived current period (day 20
+	// of month M through day 19 of month M+1 belongs to M), but the client may
+	// override it with a forMonth query param (YYYY-MM).
+	forMonth := c.Query("forMonth")
+	if forMonth == "" {
+		forMonth = advance_payment.GetCurrentMonth()
+	}
+	if len(forMonth) != 7 {
+		response.BadRequest(c, "Tháng (forMonth) không hợp lệ với định dạng YYYY-MM")
+		return
+	}
+	if _, err := time.Parse("2006-01", forMonth); err != nil {
+		response.BadRequest(c, "Tháng (forMonth) không hợp lệ với định dạng YYYY-MM")
+		return
+	}
+
 	userID, exists := c.Get("user_id")
 	if !exists {
 		response.Forbidden(c, constants.MsgUnauthorizedVN)
 		return
 	}
 
-	file, err := h.service.ExportToExcel(c.Request.Context(), fromDate, toDate, userID.(uint))
+	file, err := h.service.ExportToExcel(c.Request.Context(), fromDate, toDate, forMonth, userID.(uint))
 	if err != nil {
 		if domain.IsValidationError(err) {
 			response.BadRequest(c, err.Error())

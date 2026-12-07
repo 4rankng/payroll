@@ -14,10 +14,8 @@ import (
 	pkgConstants "api-server/internal/pkg/constants"
 )
 
-func (s *Service) ExportToExcel(ctx context.Context, fromDate, toDate time.Time, userID uint) (*excelize.File, error) {
-	currentMonth := GetCurrentMonth()
-
-	grouped, err := s.config.AdvancePaymentRequestRepo.GetPendingGroupedByEmployee(ctx, currentMonth)
+func (s *Service) ExportToExcel(ctx context.Context, fromDate, toDate time.Time, forMonth string, userID uint) (*excelize.File, error) {
+	grouped, err := s.config.AdvancePaymentRequestRepo.GetPendingGroupedByEmployee(ctx, forMonth)
 	if err != nil {
 		return nil, errors.Wrap(err, "failed to get pending requests")
 	}
@@ -35,20 +33,20 @@ func (s *Service) ExportToExcel(ctx context.Context, fromDate, toDate time.Time,
 
 	// Return empty template if no records
 	if len(grouped) == 0 {
-		s.logger.Info("no pending requests to export, returning empty template", "forMonth", currentMonth)
+		s.logger.Info("no pending requests to export, returning empty template", "forMonth", forMonth)
 		return f, nil
 	}
 
 	validatedGroups := make([]*domain.EmployeePendingRequests, 0, len(grouped))
 	for _, g := range grouped {
-		maxAdv, err := s.config.AdvancePaymentRepo.SumMaxAdvByEmployeeMonth(ctx, g.EmployeeID, currentMonth)
+		maxAdv, err := s.config.AdvancePaymentRepo.SumMaxAdvByEmployeeMonth(ctx, g.EmployeeID, forMonth)
 		if err != nil {
 			s.logger.Error("failed to get max advance limit, skipping employee", "employee_id", g.EmployeeID, "error", err)
 			continue
 		}
 		// Use SumPendingAndCompletedByEmployeeMonth to get total active budget usage.
 		// g.NetAmount is already included in this sum (it's the pending requests for this employee).
-		usedTotal, err := s.config.AdvancePaymentRequestRepo.SumPendingAndCompletedByEmployeeMonth(ctx, g.EmployeeID, currentMonth)
+		usedTotal, err := s.config.AdvancePaymentRequestRepo.SumPendingAndCompletedByEmployeeMonth(ctx, g.EmployeeID, forMonth)
 		if err != nil {
 			s.logger.Error("failed to get used total, skipping employee", "employee_id", g.EmployeeID, "error", err)
 			continue
@@ -152,7 +150,7 @@ func (s *Service) ExportToExcel(ctx context.Context, fromDate, toDate time.Time,
 		return nil, errors.Wrap(err, "failed to create transaction codes")
 	}
 
-	filename, err := s.saveBulkTransferFile(ctx, fileDataArray, totalAmount, fromDate, toDate, currentMonth, userID)
+	filename, err := s.saveBulkTransferFile(ctx, fileDataArray, totalAmount, fromDate, toDate, forMonth, userID)
 	if err != nil {
 		_ = f.Close()
 		return nil, errors.Wrap(err, "failed to save bulk transfer file")

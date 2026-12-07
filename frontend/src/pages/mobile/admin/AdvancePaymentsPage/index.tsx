@@ -16,7 +16,6 @@ import {
 import { MobileSearchInput } from "@/components/shared/MobileSearchInput";
 import { MobilePagination } from "@/components/shared/MobilePagination";
 import { StatusFilterBar } from "@/components/advance-payment/StatusFilterBar";
-import { useExportAdvancePayments } from "@/hooks/api/useAdvancePayments";
 import { useAdvancePaymentsPage } from "@/hooks/advance-payment/useAdvancePaymentsPage";
 import { useAdminAttendancePage } from "@/hooks/advance-payment/useAdminAttendancePage";
 import {
@@ -49,6 +48,7 @@ import { MobileOverflowAction, MobileOverflowDivider } from "@/components/advanc
 import { AdvancePaymentMobileList } from "@/components/advance-payment/AdvancePaymentMobileList";
 import { FlexibleEmployeeListUploadDialog } from "@/components/advance-payment/FlexibleEmployeeListUploadDialog";
 import { AdvancePaymentResultUploadDialog } from "@/components/advance-payment/AdvancePaymentResultUploadDialog";
+import { AdvancePaymentTransferDialog } from "@/components/advance-payment/AdvancePaymentTransferDialog";
 import { ImportPayrollDialog } from "@/components/advance-payment/ImportPayrollDialog";
 import { StatementDialog } from "@/components/advance-payment/StatementDialog";
 import { FileHistorySheet } from "@/components/advance-payment/FileHistorySheet";
@@ -242,6 +242,7 @@ const AdvancePaymentsPageMobile = () => {
   const [isEmployeeListUploadOpen, setIsEmployeeListUploadOpen] = useState(false);
   const [isResultUploadOpen, setIsResultUploadOpen] = useState(false);
   const [isStatementSheetOpen, setIsStatementSheetOpen] = useState(false);
+  const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false);
   const [isHistorySheetOpen, setIsHistorySheetOpen] = useState(false);
   const [isEmailDialogOpen, setIsEmailDialogOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<AdminTab>("requests");
@@ -258,7 +259,6 @@ const AdvancePaymentsPageMobile = () => {
   const approveAttendanceMutation = useApproveAttendance();
   const rejectAttendanceMutation = useRejectAttendance();
   const creditQuotaMutation = useCreditAttendanceQuota();
-  const exportBatchMutation = useExportAdvancePayments();
   const sendEmailMutation = useSendPayrollReportEmail();
 
   const summaryData = page.summary?.data;
@@ -393,9 +393,7 @@ const AdvancePaymentsPageMobile = () => {
               <MobileOverflowAction
                 icon={DownloadCloud01}
                 label="Chuyển lô"
-                onClick={() => { exportBatchMutation.mutate(undefined); close(); }}
-                disabled={exportBatchMutation.isPending}
-                isLoading={exportBatchMutation.isPending}
+                onClick={() => { setIsTransferDialogOpen(true); close(); }}
               />
               {!isAdvPartner && (
                 <MobileOverflowAction
@@ -665,6 +663,7 @@ const AdvancePaymentsPageMobile = () => {
       <ImportPayrollDialog open={isImportSheetOpen} onOpenChange={setIsImportSheetOpen} />
       <FlexibleEmployeeListUploadDialog open={isEmployeeListUploadOpen} onOpenChange={setIsEmployeeListUploadOpen} />
       <AdvancePaymentResultUploadDialog open={isResultUploadOpen} onOpenChange={setIsResultUploadOpen} />
+      <AdvancePaymentTransferDialog open={isTransferDialogOpen} onOpenChange={setIsTransferDialogOpen} />
       <StatementDialog open={isStatementSheetOpen} onOpenChange={setIsStatementSheetOpen} forMonth={page.flexPayMonth} />
       <FileHistorySheet open={isHistorySheetOpen} onOpenChange={setIsHistorySheetOpen} />
       <AttendanceReviewDialogs

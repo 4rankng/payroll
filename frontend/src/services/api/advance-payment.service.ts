@@ -167,6 +167,7 @@ class AdvancePaymentService {
   async exportAdvancePayments(params?: {
     fromDate?: string;
     toDate?: string;
+    forMonth?: string;
   }): Promise<void> {
     const queryString = params ? buildQueryString(params) : "";
     const endpoint = `${API_ENDPOINTS.advancePayments.export}${queryString}`;

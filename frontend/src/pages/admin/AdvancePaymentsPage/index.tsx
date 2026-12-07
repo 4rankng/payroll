@@ -49,12 +49,12 @@ import {
 import { StatusFilterBar } from "@/components/advance-payment/StatusFilterBar";
 import { SearchBar } from "@/components/shared/SearchBar";
 import { formatMonthDisplay } from "@/utils/advancePaymentHelpers";
-import { useExportAdvancePayments } from "@/hooks/api/useAdvancePayments";
 import { useAdvancePaymentsPage } from "@/hooks/advance-payment/useAdvancePaymentsPage";
 import { useAdminAttendancePage } from "@/hooks/advance-payment/useAdminAttendancePage";
 import { ImportAction } from "@/components/advance-payment/actions";
 import { ImportPayrollDialog } from "@/components/advance-payment/ImportPayrollDialog";
 import { AdvancePaymentResultUploadDialog } from "@/components/advance-payment/AdvancePaymentResultUploadDialog";
+import { AdvancePaymentTransferDialog } from "@/components/advance-payment/AdvancePaymentTransferDialog";
 import { FlexibleEmployeeListUploadDialog } from "@/components/advance-payment/FlexibleEmployeeListUploadDialog";
 import { FileHistorySheet } from "@/components/advance-payment/FileHistorySheet";
 import { EmployeeAdvancePaymentDetailSheet } from "@/components/advance-payment/EmployeeAdvancePaymentDetailSheet";
@@ -106,6 +106,7 @@ const AdvancePaymentsPage = () => {
   const [isImportSheetOpen, setIsImportSheetOpen] = useState(false);
   const [isHistorySheetOpen, setIsHistorySheetOpen] = useState(false);
   const [isUploadResultDialogOpen, setIsUploadResultDialogOpen] = useState(false);
+  const [isTransferDialogOpen, setIsTransferDialogOpen] = useState(false);
   const [isEmployeeListUploadDialogOpen, setIsEmployeeListUploadDialogOpen] =
     useState(false);
   const [selectedEmployee, setSelectedEmployee] =
@@ -127,7 +128,6 @@ const AdvancePaymentsPage = () => {
 
   const page = useAdvancePaymentsPage({ employeesTabActive: activeTab === "employees" });
   const attendancePage = useAdminAttendancePage({ active: activeTab === "attendances" });
-  const exportBatchMutation = useExportAdvancePayments();
 
   const summaryData = page.summary?.data;
 
@@ -426,8 +426,7 @@ const AdvancePaymentsPage = () => {
                     key: "export-batch",
                     label: "Chuyển lô",
                     icon: FileDownload01,
-                    onClick: () => exportBatchMutation.mutate(undefined),
-                    disabled: exportBatchMutation.isPending,
+                    onClick: () => setIsTransferDialogOpen(true),
                   },
                   !isAdvPartner && {
                     key: "upload-result",
@@ -651,6 +650,10 @@ const AdvancePaymentsPage = () => {
         <AdvancePaymentResultUploadDialog
           open={isUploadResultDialogOpen}
           onOpenChange={setIsUploadResultDialogOpen}
+        />
+        <AdvancePaymentTransferDialog
+          open={isTransferDialogOpen}
+          onOpenChange={setIsTransferDialogOpen}
         />
         <FileHistorySheet
           open={isHistorySheetOpen}

@@ -302,7 +302,7 @@ export function useAdvancePaymentSummary(
 export function useExportAdvancePayments() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (params?: { fromDate?: string; toDate?: string }) =>
+    mutationFn: (params?: { fromDate?: string; toDate?: string; forMonth?: string }) =>
       advancePaymentService.exportAdvancePayments(params),
     onSuccess: () => {
       showSuccessNotification("Đã xuất file Excel thành công");

@@ -3,9 +3,15 @@ package advance_payment
 import (
 	"context"
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"testing"
 
 	"api-server/internal/domain"
+
+	"github.com/gin-gonic/gin"
 )
 
 type saoKeNotificationRepo struct {
@@ -43,5 +49,26 @@ func TestSaoKeExportNotificationPreservesAuthenticatedSender(t *testing.T) {
 	}
 	if metadata.SaoKeAssetID == nil || *metadata.SaoKeAssetID != asset.ID || metadata.TotalAmount != 250000 || metadata.ReportAtDate != "2026-09" {
 		t.Fatalf("unexpected statement metadata: %+v", metadata)
+	}
+}
+
+func TestExportAdvancePaymentsRejectsMalformedForMonth(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+
+	h := &AdvancePaymentHandler{}
+	for _, forMonth := range []string{"12-2026", "2026-1", "2026-13", "drop table"} {
+		w := httptest.NewRecorder()
+		c, _ := gin.CreateTestContext(w)
+		target := fmt.Sprintf(
+			"/advance-payments/export?fromDate=2026-12-01&toDate=2026-12-07&forMonth=%s",
+			url.QueryEscape(forMonth),
+		)
+		c.Request = httptest.NewRequest(http.MethodGet, target, nil)
+
+		h.ExportAdvancePayments(c)
+
+		if w.Code != http.StatusBadRequest {
+			t.Fatalf("forMonth %q: status = %d, want 400", forMonth, w.Code)
+		}
 	}
 }
