@@ -132,26 +132,44 @@ func (s *Service) ProcessBankResult(ctx context.Context, file *excelize.File) (*
 			requestStatus = domain.AdvancePaymentStatusFailed
 		}
 
+		// Fetch every request this transaction code covers once. Requests that
+		// already sit in the target final status were settled by a previous
+		// upload of the same bank result file; re-uploading must be a no-op for
+		// them — no status rewrite, no notification, and no second consolidated
+		// transaction with duplicate ledger entries.
+		requests, err := s.config.AdvancePaymentRequestRepo.GetByIDsLean(ctx, codeData.GetRequestIDs())
+		if err != nil {
+			s.logger.Error("failed to fetch advance payment requests", "error", err, "request_ids", codeData.GetRequestIDs())
+			continue
+		}
+		requestByID := make(map[uint64]*domain.AdvancePaymentRequest, len(requests))
+		for _, req := range requests {
+			requestByID[uint64(req.ID)] = req
+		}
+		pendingIDs := make([]uint64, 0, len(codeData.GetRequestIDs()))
+		for _, reqID := range codeData.GetRequestIDs() {
+			if req, ok := requestByID[reqID]; ok && req.Status == requestStatus {
+				continue
+			}
+			pendingIDs = append(pendingIDs, reqID)
+		}
+
 		// Look up employee info for result
 		var employeeName, employeeBank, employeeAccountNumber, employeeCCCD string
 		var amount int64
 
-		if tc != nil {
-			if err := json.Unmarshal(tc.Data, &codeData); err == nil && len(codeData.GetRequestIDs()) > 0 {
-				req, err := s.config.AdvancePaymentRequestRepo.GetByID(ctx, codeData.GetRequestIDs()[0])
-				if err == nil {
-					amount = int64(req.NetAmount)
-					employee, err := s.config.EmployeeRepo.GetByID(ctx, req.EmployeeID)
+		if len(requests) > 0 {
+			req := requests[0]
+			amount = int64(req.NetAmount)
+			employee, err := s.config.EmployeeRepo.GetByID(ctx, req.EmployeeID)
+			if err == nil {
+				employeeName = employee.Fullname
+				employeeCCCD = employee.CCCD
+				employeeAccountNumber = employee.BankAccountNumber
+				if employee.BankID != nil {
+					bank, err := s.config.BankRepo.GetByID(ctx, *employee.BankID)
 					if err == nil {
-						employeeName = employee.Fullname
-						employeeCCCD = employee.CCCD
-						employeeAccountNumber = employee.BankAccountNumber
-						if employee.BankID != nil {
-							bank, err := s.config.BankRepo.GetByID(ctx, *employee.BankID)
-							if err == nil {
-								employeeBank = bank.BranchName
-							}
-						}
+						employeeBank = bank.BranchName
 					}
 				}
 			}
@@ -177,16 +195,25 @@ func (s *Service) ProcessBankResult(ctx context.Context, file *excelize.File) (*
 			PaidAt:                &paidAtStr,
 		})
 
-		if err := s.config.AdvancePaymentRequestRepo.BatchUpdateStatus(ctx, codeData.GetRequestIDs(), requestStatus, paymentRef, &now); err != nil {
-			s.logger.Error("failed to update request status", "error", err, "request_ids", codeData.GetRequestIDs())
+		if len(pendingIDs) == 0 {
+			s.logger.Info("bank result row already settled by a previous upload, skipping",
+				"tx_code", txCode,
+				"request_ids", codeData.GetRequestIDs(),
+				"status", requestStatus,
+			)
+			continue
+		}
+
+		if err := s.config.AdvancePaymentRequestRepo.BatchUpdateStatus(ctx, pendingIDs, requestStatus, paymentRef, &now); err != nil {
+			s.logger.Error("failed to update request status", "error", err, "request_ids", pendingIDs)
 			continue
 		}
 
 		// Notify employees about advance payment status change
 		if s.config.EmployeeNotifier != nil {
-			for _, reqID := range codeData.GetRequestIDs() {
-				req, err := s.config.AdvancePaymentRequestRepo.GetByID(ctx, reqID)
-				if err != nil {
+			for _, reqID := range pendingIDs {
+				req, ok := requestByID[reqID]
+				if !ok {
 					continue
 				}
 				s.config.EmployeeNotifier.NotifyAdvancePaymentStatusChanged(ctx, req.EmployeeID, requestStatus, req.RequestAmount)
@@ -194,9 +221,9 @@ func (s *Service) ProcessBankResult(ctx context.Context, file *excelize.File) (*
 		}
 
 		if requestStatus == domain.AdvancePaymentStatusCompleted {
-			for _, reqID := range codeData.GetRequestIDs() {
-				req, err := s.config.AdvancePaymentRequestRepo.GetByID(ctx, reqID)
-				if err != nil {
+			for _, reqID := range pendingIDs {
+				req, ok := requestByID[reqID]
+				if !ok {
 					continue
 				}
 				grandTotalNetAmount += int64(req.NetAmount)
@@ -209,12 +236,12 @@ func (s *Service) ProcessBankResult(ctx context.Context, file *excelize.File) (*
 					}
 				}
 			}
-			allCompletedRequestIDs = append(allCompletedRequestIDs, codeData.GetRequestIDs()...)
+			allCompletedRequestIDs = append(allCompletedRequestIDs, pendingIDs...)
 		}
 
 		s.logger.Info("updated advance payment requests",
 			"tx_code", txCode,
-			"request_ids", codeData.GetRequestIDs(),
+			"request_ids", pendingIDs,
 			"status", requestStatus,
 		)
 	}
