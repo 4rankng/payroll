@@ -277,14 +277,6 @@ func (s *Service) CreateCheckInAdvanceRequest(ctx context.Context, employeeID ui
 		return nil, domain.NewValidationError("Chưa có tiền công trong kỳ này. Vui lòng chấm công trước khi xin ứng.")
 	}
 
-	// A period carrying both the workbook amount and check-in earnings would let
-	// the employee withdraw against the sum of two independent sources. Refuse
-	// rather than pick a winner — only the admin can resolve which one stands.
-	if periodConflicts(advPayments) != nil {
-		return nil, domain.NewValidationError(fmt.Sprintf(
-			constants.MsgAdvancePeriodMixedSourcesVN, FormatMonthDisplay(forMonth),
-		))
-	}
 	// The budget check (CreateWithBudgetCheck) SUMs max_adv_amount across ALL of the
 	// employee's projects for the month, so the request's adv_pay_id just needs a valid
 	// row. Pick the row with the highest advanceable so multi-project employees

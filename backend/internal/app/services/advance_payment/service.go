@@ -137,15 +137,6 @@ func (s *Service) GetEmployeeAdvanceInfo(ctx context.Context, employeeID uint64)
 
 	var totalMax, totalComp, totalPend uint64
 
-	// Check-in-only months cannot back a regular advance request while the
-	// employee still has the self-check-in service (the create endpoint
-	// refuses them); track them so CanRequest reflects that instead of showing
-	// an enabled button that always errors. Once the service is off there is no
-	// check-in screen for them at all, so those months back regular requests
-	// like any other quota.
-	checkInOnlyMonths := map[string]bool{}
-	regularRemaining := uint64(0)
-
 	for _, m := range validMonths {
 		maxAdv, err := s.config.AdvancePaymentRepo.SumMaxAdvByEmployeeMonth(ctx, employeeID, m)
 		if err != nil {
@@ -167,13 +158,6 @@ func (s *Service) GetEmployeeAdvanceInfo(ctx context.Context, employeeID uint64)
 		}
 
 		if maxAdv > 0 {
-			if rows, rerr := s.config.AdvancePaymentRepo.GetByEmployeeAndMonth(ctx, employeeID, m); rerr != nil {
-				s.logger.Warn("failed to check period source", "error", rerr, "employee_id", employeeID, "month", m)
-			} else if eligibility.hasCheckInEnabled && periodHasCheckInEarnings(rows) {
-				checkInOnlyMonths[m] = true
-			} else {
-				regularRemaining += remUint
-			}
 			info.Quotas = append(info.Quotas, domain.AdvancePaymentQuota{
 				ForMonth:         m,
 				MaxAdvanceAmount: maxAdv,
@@ -215,20 +199,6 @@ func (s *Service) GetEmployeeAdvanceInfo(ctx context.Context, employeeID uint64)
 		if !info.CanRequest && info.TotalMaxAdvance == 0 && len(info.Quotas) == 0 {
 			info.CanRequestTitle = fmt.Sprintf(constants.MsgAdvanceCutoffTitleVN, FormatMonthDisplay(prevCalMonth))
 			info.CanRequestReason = fmt.Sprintf(constants.MsgAdvanceCutoffWaitingUploadVN, FormatMonthDisplay(currentCalMonth))
-		}
-	}
-
-	// Every quota month is served by the self-check-in flow: the regular
-	// request path is structurally closed, so the button must say so instead
-	// of letting the employee hit a guaranteed error on submit.
-	if info.CanRequest && regularRemaining == 0 && len(checkInOnlyMonths) > 0 {
-		info.CanRequest = false
-		info.CanRequestTitle = constants.MsgAdvanceCheckInOnlyTitleVN
-		for _, m := range validMonths {
-			if checkInOnlyMonths[m] {
-				info.CanRequestReason = fmt.Sprintf(constants.MsgAdvancePeriodCheckInOnlyVN, FormatMonthDisplay(m))
-				break
-			}
 		}
 	}
 
@@ -335,29 +305,6 @@ func (s *Service) CreateRequest(ctx context.Context, employeeID uint64, requestA
 			return nil, domain.NewValidationError(fmt.Sprintf(constants.MsgAdvanceRequestCutoffVN, stopDay-1))
 		}
 		return nil, domain.NewValidationError(constants.MsgSalaryInfoNotFoundForMonthVN)
-	}
-
-	// A period funded by both the workbook and check-in earnings would let the
-	// employee withdraw against the sum of two independent sources. Refuse
-	// rather than pick a winner: the amounts are money the employee may already
-	// have been paid against, so only the admin can resolve it.
-	if mixed := periodConflicts(advPayments); mixed != nil {
-		return nil, domain.NewValidationError(fmt.Sprintf(
-			constants.MsgAdvancePeriodMixedSourcesVN, FormatMonthDisplay(forMonth),
-		))
-	}
-
-	// A check-in period stays with the self-check-in flow while the employee
-	// still has that service, so one period never has two request paths. Once
-	// the service is off, the check-in screen no longer exists for them and
-	// this endpoint is their only path — quota provenance stops mattering and
-	// remaining budget is the gate. The regular endpoint already assumes a
-	// single project per employee (it attaches to the first quota row and the
-	// budget check sums across projects), so the test is the whole period.
-	if eligibility.hasCheckInEnabled && periodHasCheckInEarnings(advPayments) {
-		return nil, domain.NewValidationError(fmt.Sprintf(
-			constants.MsgAdvancePeriodCheckInOnlyVN, FormatMonthDisplay(forMonth),
-		))
 	}
 
 	// Use first advance payment record (assuming one project per employee for now)

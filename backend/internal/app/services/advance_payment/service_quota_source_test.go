@@ -2,25 +2,19 @@ package advance_payment
 
 import (
 	"context"
-	"fmt"
 	"io"
 	"log/slog"
-	"strings"
 	"testing"
 	"time"
 
-	"api-server/internal/constants"
 	"api-server/internal/domain"
 	"api-server/internal/pkg/clock"
 )
 
-// Quota provenance must not gate an employee whose self check-in service is
-// OFF: /me/check-in-advance refuses them ("chưa được cấp quyền"), so the
-// regular endpoint is the only request path they have. Whatever funded
-// max_adv_amount, remaining budget is the gate. The check-in-only lock stays
-// for employees with the service on — the check-in flow owns those periods —
-// and the mixed-source refusal stays for everyone (period_source_test.go).
-func TestCreateRequestServesCheckInFundedQuotaWhenServiceOff(t *testing.T) {
+// Quota provenance must not gate a request: whatever funded max_adv_amount,
+// remaining budget is the gate — for employees with the self check-in service
+// on and off alike.
+func TestCreateRequestServesCheckInFundedQuota(t *testing.T) {
 	setQuotaSourceClock(t, time.Date(2026, 11, 5, 9, 0, 0, 0, clock.DefaultLocation))
 
 	requestRepo := &hybridCreateRequestRepo{}
@@ -54,18 +48,19 @@ func TestCreateRequestServesCheckInFundedQuotaWhenServiceOff(t *testing.T) {
 	}
 }
 
-// Employees with the service still on keep the routing: the self-check-in
-// flow owns check-in periods, the regular endpoint must keep refusing them.
-func TestCreateRequestStillGatesCheckInPeriodForCheckInEmployee(t *testing.T) {
+// Employees with the service still on draw on the same quota: the regular
+// endpoint serves whatever the period holds, remaining budget is the gate.
+func TestCreateRequestServesCheckInFundedQuotaForCheckInEmployee(t *testing.T) {
 	setQuotaSourceClock(t, time.Date(2026, 11, 5, 9, 0, 0, 0, clock.DefaultLocation))
 
+	requestRepo := &hybridCreateRequestRepo{}
 	svc := NewService(&Config{
 		AdvancePaymentRepo: &hybridCreateAdvanceRepo{
 			byMonth: map[string][]*domain.AdvancePayment{
 				"2026-10": {{ID: 1, ProjectID: 5, MaxAdvAmount: 9_721_000, Salary: 13_887_142}},
 			},
 		},
-		AdvancePaymentRequestRepo: &hybridCreateRequestRepo{},
+		AdvancePaymentRequestRepo: requestRepo,
 		ProjectEmployeeRepo: &hybridCreateProjectEmployeeRepo{
 			assignments: []*domain.ProjectEmployee{
 				{
@@ -80,17 +75,15 @@ func TestCreateRequestStillGatesCheckInPeriodForCheckInEmployee(t *testing.T) {
 		FeeResolver: &hybridStubFeeResolver{},
 	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
 
-	_, err := svc.CreateRequest(context.Background(), 99, 500_000, "2026-10")
-	if err == nil {
-		t.Fatal("expected the check-in-only rejection for an employee with the service on")
+	if _, err := svc.CreateRequest(context.Background(), 99, 500_000, "2026-10"); err != nil {
+		t.Fatalf("expected check-in-funded quota to back a regular request, got: %v", err)
 	}
-	want := fmt.Sprintf(constants.MsgAdvancePeriodCheckInOnlyVN, FormatMonthDisplay("2026-10"))
-	if !strings.Contains(err.Error(), want) {
-		t.Fatalf("error = %q, want it to contain %q", err.Error(), want)
+	if len(requestRepo.created) != 1 {
+		t.Fatalf("expected exactly one request created, got %d", len(requestRepo.created))
 	}
 }
 
-func TestGetEmployeeAdvanceInfoServesCheckInFundedQuotaWhenServiceOff(t *testing.T) {
+func TestGetEmployeeAdvanceInfoServesCheckInFundedQuota(t *testing.T) {
 	setQuotaSourceClock(t, time.Date(2026, 11, 5, 9, 0, 0, 0, clock.DefaultLocation))
 
 	svc := NewService(&Config{
@@ -127,7 +120,7 @@ func TestGetEmployeeAdvanceInfoServesCheckInFundedQuotaWhenServiceOff(t *testing
 	}
 }
 
-func TestGetEmployeeAdvanceInfoStillLocksCheckInPeriodForCheckInEmployee(t *testing.T) {
+func TestGetEmployeeAdvanceInfoServesCheckInFundedQuotaForCheckInEmployee(t *testing.T) {
 	setQuotaSourceClock(t, time.Date(2026, 11, 5, 9, 0, 0, 0, clock.DefaultLocation))
 
 	svc := NewService(&Config{
@@ -157,15 +150,11 @@ func TestGetEmployeeAdvanceInfoStillLocksCheckInPeriodForCheckInEmployee(t *test
 	if err != nil {
 		t.Fatalf("GetEmployeeAdvanceInfo returned error: %v", err)
 	}
-	if info.CanRequest {
-		t.Fatal("expected CanRequest=false for an employee with the service on")
+	if !info.CanRequest {
+		t.Fatalf("expected CanRequest=true against check-in-funded quota, got title=%q reason=%q", info.CanRequestTitle, info.CanRequestReason)
 	}
-	if info.CanRequestTitle != constants.MsgAdvanceCheckInOnlyTitleVN {
-		t.Fatalf("CanRequestTitle = %q, want %q", info.CanRequestTitle, constants.MsgAdvanceCheckInOnlyTitleVN)
-	}
-	wantReason := fmt.Sprintf(constants.MsgAdvancePeriodCheckInOnlyVN, FormatMonthDisplay("2026-10"))
-	if info.CanRequestReason != wantReason {
-		t.Fatalf("CanRequestReason = %q, want %q", info.CanRequestReason, wantReason)
+	if got, want := info.RemainingAmount, uint64(5_186_000); got != want {
+		t.Fatalf("RemainingAmount = %d, want %d", got, want)
 	}
 }
 

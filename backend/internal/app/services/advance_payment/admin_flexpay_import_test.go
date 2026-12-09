@@ -118,15 +118,13 @@ func TestShouldNotifyFlexPayZNS_OnlyForRequestableFlexibleEmployees(t *testing.T
 	weekly := &domain.ProjectEmployee{PaymentSchedule: string(domain.PaymentScheduleWeekly)}
 
 	tests := []struct {
-		name            string
-		amount          uint64
-		mobile          string
-		assignment      *domain.ProjectEmployee
-		isCheckInPeriod bool
-		want            bool
+		name       string
+		amount     uint64
+		mobile     string
+		assignment *domain.ProjectEmployee
+		want       bool
 	}{
 		{name: "eligible flexible employee", amount: 1_000_000, mobile: "0366178061", assignment: eligible, want: true},
-		{name: "check-in period", amount: 1_000_000, mobile: "0366178061", assignment: eligible, isCheckInPeriod: true},
 		{name: "non-flexible employee", amount: 1_000_000, mobile: "0366178061", assignment: weekly},
 		{name: "missing mobile", amount: 1_000_000, assignment: eligible},
 		{name: "zero amount", mobile: "0366178061", assignment: eligible},
@@ -135,7 +133,7 @@ func TestShouldNotifyFlexPayZNS_OnlyForRequestableFlexibleEmployees(t *testing.T
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := shouldNotifyFlexPayZNS(tt.amount, tt.mobile, tt.assignment, tt.isCheckInPeriod)
+			got := shouldNotifyFlexPayZNS(tt.amount, tt.mobile, tt.assignment)
 			if got != tt.want {
 				t.Fatalf("shouldNotifyFlexPayZNS() = %v, want %v", got, tt.want)
 			}
@@ -143,12 +141,10 @@ func TestShouldNotifyFlexPayZNS_OnlyForRequestableFlexibleEmployees(t *testing.T
 	}
 }
 
-// TestImportFlexPayFile_SkipsCheckInEnabledEmployeeQuota pins the boundary
-// between the two quota sources: the admin workbook may top up the quota of
-// flexible-pay employees, but a self-check-in employee's quota comes from
-// check-in/out earnings and the upload must leave it untouched (while still
-// creating their employee/assignment rows and notification entry).
-func TestImportFlexPayFile_SkipsCheckInEnabledEmployeeQuota(t *testing.T) {
+// TestImportFlexPayFile_RegistersCheckInEnabledEmployeeQuota pins that the
+// workbook registers every flexible-pay employee's quota — a self-check-in
+// employee's rows included; quota provenance does not gate the import.
+func TestImportFlexPayFile_RegistersCheckInEnabledEmployeeQuota(t *testing.T) {
 	project := &domain.Project{ID: 10, Code: "PROJ1"}
 	userID := uint(77)
 	// Bank tuple and mobile match the workbook rows so the import performs no
@@ -224,26 +220,24 @@ func TestImportFlexPayFile_SkipsCheckInEnabledEmployeeQuota(t *testing.T) {
 		t.Fatalf("TotalRows = %d, want 2", result.TotalRows)
 	}
 	upserted := advanceRepo.upserted
-	if len(upserted) != 1 {
-		t.Fatalf("expected exactly 1 quota row in BatchUpsert, got %d (%+v)", len(upserted), upserted)
+	if len(upserted) != 2 {
+		t.Fatalf("expected exactly 2 quota rows in BatchUpsert, got %d (%+v)", len(upserted), upserted)
 	}
-	got := upserted[0]
-	if got.EmployeeID != normalEmp.ID || got.ProjectID != project.ID {
-		t.Fatalf("quota row belongs to employee %d/project %d, want the non-check-in employee 1/project 10", got.EmployeeID, got.ProjectID)
-	}
-	if got.MaxAdvAmount != 2_000_000 {
-		t.Fatalf("MaxAdvAmount = %d, want 2000000", got.MaxAdvAmount)
-	}
-	if got.ForMonth != "2026-09" || got.UploadDate != "2026-09-28" {
-		t.Fatalf("ForMonth/UploadDate = %s/%s, want 2026-09/2026-09-28", got.ForMonth, got.UploadDate)
-	}
+	amounts := map[uint]uint64{}
 	for _, ap := range upserted {
-		if ap.EmployeeID == checkInEmp.ID {
-			t.Fatalf("self-check-in employee 2 quota must not be written by the import")
+		amounts[ap.EmployeeID] = ap.MaxAdvAmount
+		if ap.ForMonth != "2026-09" || ap.UploadDate != "2026-09-28" {
+			t.Fatalf("ForMonth/UploadDate = %s/%s, want 2026-09/2026-09-28", ap.ForMonth, ap.UploadDate)
 		}
 	}
-	if result.AdvancePaymentsCreated != 1 {
-		t.Fatalf("AdvancePaymentsCreated = %d, want 1", result.AdvancePaymentsCreated)
+	if amounts[normalEmp.ID] != 2_000_000 {
+		t.Fatalf("employee 1 MaxAdvAmount = %d, want 2000000", amounts[normalEmp.ID])
+	}
+	if amounts[checkInEmp.ID] != 3_000_000 {
+		t.Fatalf("self-check-in employee 2 MaxAdvAmount = %d, want 3000000", amounts[checkInEmp.ID])
+	}
+	if result.AdvancePaymentsCreated != 2 {
+		t.Fatalf("AdvancePaymentsCreated = %d, want 2", result.AdvancePaymentsCreated)
 	}
 }
 
@@ -286,8 +280,8 @@ func (f *flexpayImportProjectEmployeeRepo) GetActiveAssignmentByProjectAndEmploy
 type flexpayImportAdvanceRepo struct {
 	domain.AdvancePaymentRepository
 	upserted []*domain.AdvancePayment
-	// byEmployeeMonth seeds the periods the import must consult before
-	// deciding whether an employee is a check-in period.
+	// byEmployeeMonth seeds quota rows the import used to consult for quota
+	// provenance; the period tests seed banked check-in earnings with it.
 	byEmployeeMonth map[string][]*domain.AdvancePayment
 	reads           int
 }

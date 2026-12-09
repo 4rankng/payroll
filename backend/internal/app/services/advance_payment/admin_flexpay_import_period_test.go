@@ -14,11 +14,10 @@ import (
 	"api-server/internal/domain"
 )
 
-// A salary period may be funded by the admin workbook OR by self check-in/out.
-// These tests pin the import side of that rule: the workbook must leave a
-// check-in period alone, including the case the flag alone used to miss — an
-// employee whose check-in earnings for the period are already banked even
-// though the assignment is not flagged as check-in any more.
+// The workbook is the admin's statement of the employee's advanceable amount:
+// every row with an amount registers, regardless of how the period was funded
+// before — including periods that carry banked check-in earnings or fall
+// after the assignment's check-in start date.
 
 func newPeriodImportService(
 	project *domain.Project,
@@ -68,12 +67,12 @@ func periodEmployee(id uint, cccd, fullname, mobile string) *domain.Employee {
 	}
 }
 
-func TestImportFlexPayFile_SkipsPeriodWithBankedCheckInEarnings(t *testing.T) {
+func TestImportFlexPayFile_RegistersPeriodWithBankedCheckInEarnings(t *testing.T) {
 	project := &domain.Project{ID: 10, Code: "PROJ1"}
 	emp := periodEmployee(2, "098765432109", "TRAN VAN B", "0987654321")
 	// The assignment is NOT check-in enabled any more (switched off after the
-	// month), but the month's earnings are already banked. The period is still
-	// a check-in period, so the workbook must not add a second source.
+	// month) and the month's earnings are already banked. The workbook still
+	// registers: quota provenance does not gate the import.
 	assignment := &domain.ProjectEmployee{
 		ProjectID: project.ID, EmployeeID: emp.ID,
 		PaymentSchedule: string(domain.PaymentScheduleFlexible),
@@ -100,15 +99,15 @@ func TestImportFlexPayFile_SkipsPeriodWithBankedCheckInEarnings(t *testing.T) {
 		t.Fatalf("ImportFlexPayFile: %v", err)
 	}
 
-	if len(advanceRepo.upserted) != 0 {
-		t.Fatalf("a period with banked check-in earnings must not receive a workbook quota, got %+v", advanceRepo.upserted)
+	if len(advanceRepo.upserted) != 1 {
+		t.Fatalf("a period with banked check-in earnings must still receive the workbook quota, got %+v", advanceRepo.upserted)
 	}
-	if result.AdvancePaymentsCreated != 0 {
-		t.Fatalf("AdvancePaymentsCreated = %d, want 0", result.AdvancePaymentsCreated)
+	if result.AdvancePaymentsCreated != 1 {
+		t.Fatalf("AdvancePaymentsCreated = %d, want 1", result.AdvancePaymentsCreated)
 	}
 }
 
-func TestImportFlexPayFile_SkipsOnlyPeriodsSpentOnCheckIn(t *testing.T) {
+func TestImportFlexPayFile_RegistersPeriodsSpentOnCheckIn(t *testing.T) {
 	project := &domain.Project{ID: 10, Code: "PROJ1"}
 	emp := periodEmployee(3, "011111111111", "LE THI C", "0900000003")
 	// Check-in started on 2026-09-15: September is a check-in period, August
@@ -146,8 +145,8 @@ func TestImportFlexPayFile_SkipsOnlyPeriodsSpentOnCheckIn(t *testing.T) {
 	); err != nil {
 		t.Fatalf("ImportFlexPayFile(september): %v", err)
 	}
-	if len(advanceRepo.upserted) != 0 {
-		t.Fatalf("a period the employee spent on check-in must be skipped, got %d rows", len(advanceRepo.upserted))
+	if len(advanceRepo.upserted) != 1 {
+		t.Fatalf("a period the employee spent on check-in must still register the workbook quota, got %d rows", len(advanceRepo.upserted))
 	}
 }
 
