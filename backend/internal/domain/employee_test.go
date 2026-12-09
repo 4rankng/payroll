@@ -187,14 +187,19 @@ func TestEmployee_ValidateBankingInfo(t *testing.T) {
 		BankAccountName:   "Test Name",
 		BankAccountNumber: "123456789",
 	}
+	assert.NoError(t, e.ValidateBankingInfo())
 
-	err := e.ValidateBankingInfo()
-	assert.NoError(t, err)
-
-	// Test with empty bank account number
+	// Banking tuples are never registration-gating: a number without the
+	// holder name, or without a bank reference, passes and is repaired later
+	// by the account verifier / admin correction.
 	e.BankAccountNumber = ""
-	err = e.ValidateBankingInfo()
-	assert.Error(t, err)
+	assert.NoError(t, e.ValidateBankingInfo())
+
+	partial := &Employee{BankAccountNumber: "123456789"}
+	assert.NoError(t, partial.ValidateBankingInfo())
+
+	nameless := &Employee{BankID: &bankID, BankAccountNumber: "123456789"}
+	assert.NoError(t, nameless.ValidateBankingInfo())
 }
 
 func TestEmployee_IsValid(t *testing.T) {

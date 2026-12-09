@@ -346,20 +346,14 @@ func (e *Employee) ValidateMobile() error {
 	return nil
 }
 
-// ValidateBankingInfo validates banking information
+// ValidateBankingInfo validates banking information. Nothing here is
+// registration-gating anymore: the account NUMBER is what payouts need and
+// the disbursement verifier validates it at transfer time, while the bank
+// reference and the holder name self-heal — the verifier stamps the verified
+// holder name and the bank-warning list surfaces rows that still lack one.
+// A partial or name-less banking tuple must never block a bulk import from
+// registering the employee.
 func (e *Employee) ValidateBankingInfo() error {
-	// If any banking field is provided, all banking fields are required
-	if e.BankID != nil || e.BankAccountNumber != "" || e.BankAccountName != "" {
-		if e.BankID == nil {
-			return NewValidationError("bank selection is required when providing banking information")
-		}
-		if e.BankAccountNumber == "" {
-			return NewValidationError("bank account number is required")
-		}
-		if e.BankAccountName == "" {
-			return NewValidationError("bank account name is required")
-		}
-	}
 	return nil
 }
 
