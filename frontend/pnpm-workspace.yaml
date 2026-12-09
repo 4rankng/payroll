@@ -20,3 +20,7 @@ overrides:
   "@radix-ui/react-accordion": "1.2.16"
   "@radix-ui/react-tabs": "1.1.17"
   "@radix-ui/react-context": "1.2.0"
+  "cross-spawn@>=7.0.0 <7.1.1": "7.1.2"
+  "glob@<=14.0.5": "14.0.6"
+  "minimatch@>=11.0.6 <=11.0.9": "11.0.10"
+  terser: ">=5.51.3"
