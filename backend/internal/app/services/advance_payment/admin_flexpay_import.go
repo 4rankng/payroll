@@ -1,8 +1,12 @@
 package advance_payment
 
 import (
+	"api-server/internal/app/dto"
+	"api-server/internal/constants"
+	"api-server/internal/domain"
 	"api-server/internal/pkg/clock"
 	"api-server/internal/pkg/excelkit"
+	"api-server/internal/pkg/phone"
 	"context"
 	"fmt"
 	"strconv"
@@ -12,10 +16,12 @@ import (
 
 	"github.com/pkg/errors"
 	"github.com/xuri/excelize/v2"
-
-	"api-server/internal/app/dto"
-	"api-server/internal/domain"
 )
+
+// ErrInvalidFlexPayWorkbook marks non-retryable workbook structure/content errors
+// (missing sheets, missing required header, no visible data rows) so the worker
+// does not burn Asynq retries flipping Redis status back to pending.
+var ErrInvalidFlexPayWorkbook = errors.New("invalid flexpay workbook")
 
 // dedupeAdvancePayments collapses multiple rows for the same (project, employee)
 // down to a single record, keeping the LAST value seen. The flexible payroll
@@ -128,7 +134,7 @@ func detectColumnOffset(file *excelize.File, sheetName string, rows [][]string) 
 func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, forMonth string, assetID uint, createdBy uint, uploadedAt time.Time, progressCB ProgressCallback) (*dto.ImportFlexPayFileResult, error) {
 	sheets := file.GetSheetList()
 	if len(sheets) == 0 {
-		return nil, errors.New("file Excel không có sheet nào")
+		return nil, fmt.Errorf("%w: file Excel không có sheet nào", ErrInvalidFlexPayWorkbook)
 	}
 
 	result := &dto.ImportFlexPayFileResult{
@@ -160,13 +166,13 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			continue
 		}
 		colB := excelkit.NormalizeHeader(rows[0][1])
-		if strings.Contains(colB, "mã nhân viên") {
+		if strings.Contains(colB, "mã nhân viên") || strings.Contains(colB, "cccd") || strings.Contains(colB, "cmnd") {
 			importSheets = append(importSheets, sheetName)
 			rowsBySheet[sheetName] = rows
 		}
 	}
 	if len(importSheets) == 0 {
-		return nil, errors.New("không tìm thấy sheet bảng lương hợp lệ (cột B dòng tiêu đề phải chứa \"Mã nhân viên\")")
+		return nil, fmt.Errorf("%w: không tìm thấy sheet bảng lương hợp lệ (cột B dòng tiêu đề phải chứa \"Mã nhân viên\" hoặc \"CCCD\")", ErrInvalidFlexPayWorkbook)
 	}
 
 	// Count visible non-empty rows across the import sheets for progress tracking.
@@ -182,7 +188,7 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 		}
 	}
 	if totalRows == 0 {
-		return nil, errors.New("file không có dòng dữ liệu nào để nhập (tất cả các dòng đều trống hoặc bị ẩn)")
+		return nil, fmt.Errorf("%w: file không có dòng dữ liệu nào để nhập (tất cả các dòng đều trống hoặc bị ẩn)", ErrInvalidFlexPayWorkbook)
 	}
 
 	if progressCB != nil {
@@ -256,6 +262,11 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			position := strings.TrimSpace(row[3])
 			// row[4] is phone (old, offset=0) or branch (new, offset=1)
 			mobile := excelkit.Clean(row[4+offset])
+			if phone.IsCCCDCard(mobile) {
+				s.logger.Warn("flexpay import: mobile column holds a CCCD, dropping",
+					"sheet", sheetName, "row", excelRow, "cccd", cccd, "value", mobile)
+				mobile = ""
+			}
 			fullName := strings.TrimSpace(row[5+offset])
 			bankAccountName := strings.TrimSpace(row[6+offset])
 			bankAccountNumber := excelkit.Clean(row[7+offset])
@@ -348,7 +359,7 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 				result.AssignmentsSkipped++
 			}
 
-			if shouldNotifyFlexPayZNS(hanMuc, mobile, assignment) {
+			if shouldNotifyFlexPayZNS(hanMuc, employee.Mobile, assignment) {
 				// The card's "Hạn cuối" must match the ENFORCED request window:
 				// requests for payroll month M are accepted through the last
 				// requestable day (stop day − 1) of month M+1 — not the end
@@ -361,9 +372,8 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 						ProjectID:    project.ID,
 						EmployeeID:   employee.ID,
 						EmployeeName: fullName,
-						Mobile:       mobile,
+						Mobile:       employee.Mobile,
 						Amount:       int64(hanMuc),
-						// Expiry = last requestable day (stop day − 1) of the
 						// following month.
 						ExpiryDate: expiryDate.AddDate(0, 1, s.requestStopDay(ctx)-2),
 					}
@@ -515,10 +525,26 @@ func (s *Service) getOrCreateEmployee(ctx context.Context, cccd, name, accountNu
 				})
 		}
 
-		// Update mobile if different
+		// Update mobile if different, unless another active employee already holds it.
 		if mobile != "" && employee.Mobile != mobile {
-			employee.Mobile = mobile
-			needsUpdate = true
+			mobileTaken := false
+			if s.config.EmployeeRepo != nil {
+				if holders, checkErr := s.config.EmployeeRepo.ListByMobile(ctx, mobile); checkErr == nil {
+					for _, holder := range holders {
+						if holder.ID != employee.ID {
+							mobileTaken = true
+							break
+						}
+					}
+				}
+			}
+			if mobileTaken {
+				s.logger.Warn("flexpay import: skipping duplicate mobile update",
+					"cccd", cccd, "employee_id", employee.ID, "mobile", mobile)
+			} else {
+				employee.Mobile = mobile
+				needsUpdate = true
+			}
 		}
 
 		if needsUpdate {
@@ -548,6 +574,25 @@ func (s *Service) getOrCreateEmployee(ctx context.Context, cccd, name, accountNu
 	}
 
 	createdEmployee, err := s.config.EmployeeService.CreateEmployeeFromImport(ctx, employee, createdBy)
+	if err != nil && employee.Mobile != "" && strings.Contains(err.Error(), constants.MsgEmployeeMobileTakenVN) {
+		// Another active employee already owns this phone number (e.g. family
+		// members sharing a phone). Don't drop the payroll row and block their
+		// advance limit: register the employee without the colliding phone so
+		// their quota lands, the existing holder's phone login stays intact,
+		// and ops can fill a unique phone from the missing-mobile nudge list.
+		s.logger.Warn("flexpay import: duplicate mobile on new employee, registering without mobile",
+			"cccd", cccd, "fullname", name, "mobile", employee.Mobile)
+		originalErr := err
+		employee.Mobile = ""
+		createdEmployee, err = s.config.EmployeeService.CreateEmployeeFromImport(ctx, employee, createdBy)
+		if err != nil {
+			if strings.Contains(err.Error(), constants.MsgEmployeeMobileRequiredVN) {
+				return nil, false, false, originalErr
+			}
+			return nil, false, false, err
+		}
+		return createdEmployee, true, false, nil
+	}
 	if err != nil {
 		return nil, false, false, err
 	}

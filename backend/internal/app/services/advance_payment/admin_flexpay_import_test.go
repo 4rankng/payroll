@@ -514,6 +514,108 @@ func TestImportFlexPayFile_LGDFixtures(t *testing.T) {
 	}
 }
 
+func TestImportFlexPayFile_DuplicateMobileDoesNotBlockEmployeeOrAdvanceLimit(t *testing.T) {
+	existingUserID := uint(1)
+	existingHolder := &domain.Employee{
+		ID:       8,
+		Fullname: "Hồ Văn Thanh",
+		CCCD:     "045205007226",
+		Mobile:   "0762687101",
+		UserID:   &existingUserID,
+	}
+	existingTargetUserID := uint(2)
+	existingTarget := &domain.Employee{
+		ID:                9,
+		Fullname:          "Nguyễn Văn C",
+		CCCD:              "045205009999",
+		Mobile:            "0901234567",
+		BankAccountNumber: "99998888",
+		BankAccountName:   "Nguyễn Văn C",
+		UserID:            &existingTargetUserID,
+	}
+
+	empRepo := &fixtureEmployeeRepo{
+		byCCCD: map[string]*domain.Employee{
+			existingHolder.CCCD: existingHolder,
+			existingTarget.CCCD: existingTarget,
+		},
+		nextID: 10,
+	}
+	projRepo := &fixtureProjectRepo{byCode: map[string]*domain.Project{}}
+	peRepo := &fixtureProjectEmployeeRepo{byKey: map[string]*domain.ProjectEmployee{}}
+	advRepo := &flexpayImportAdvanceRepo{}
+	userRepo := &fixtureUserRepo{nextID: 10}
+	bankRepo := &fixtureBankRepo{}
+	evBus := &fixtureEventBus{}
+	userSvc := user.NewUserService(userRepo, nil, evBus, "test-secret", "test-salt", nil)
+	empSvc := employee.NewEmployeeService(&employee.Config{
+		EmployeeRepo:       empRepo,
+		UserRepo:           userRepo,
+		UserService:        userSvc,
+		BankRepo:           bankRepo,
+		TimesheetRepo:      &flexpayImportTimesheetRepo{},
+		TransactionManager: &fixtureTxMgr{},
+		Events:             evBus,
+	})
+
+	svc := NewService(&Config{
+		AdvancePaymentRepo:  advRepo,
+		EmployeeRepo:        empRepo,
+		ProjectRepo:         projRepo,
+		ProjectEmployeeRepo: peRepo,
+		EmployeeService:     empSvc,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	_ = f.SetSheetName("Sheet1", "UL")
+	headers := []string{"STT", "CCCD", "Dự án", "Vị trí", "Chi nhánh", "SĐT", "Họ tên", "Tên TK", "STK", "Ngân hàng", "Hạn mức"}
+	for c, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(c+1, 1)
+		_ = f.SetCellValue("UL", cell, h)
+	}
+	rows := [][]string{
+		// New employee whose mobile collides with existingHolder ("0762687101")
+		{"1", "045307003260", "LGD", "Nhân viên sản xuất", "Hải Phòng", "0762687101", "Lê Thị Sáng", "Lê Thị Sáng", "1762687101", "MB", "1500000"},
+		// Existing employee whose workbook row carries existingHolder's mobile
+		{"2", "045205009999", "LGD", "Nhân viên sản xuất", "Hải Phòng", "0762687101", "Nguyễn Văn C", "Nguyễn Văn C", "99998888", "MB", "2000000"},
+	}
+	for r, row := range rows {
+		for c, v := range row {
+			cell, _ := excelize.CoordinatesToCellName(c+1, r+2)
+			_ = f.SetCellValue("UL", cell, v)
+		}
+	}
+
+	res, err := svc.ImportFlexPayFile(context.Background(), f, "2026-12", 101, 1, time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatalf("ImportFlexPayFile: %v", err)
+	}
+	if res.ErrorCount != 0 || len(res.Errors) != 0 {
+		t.Fatalf("unexpected row errors: %+v", res.Errors)
+	}
+	if res.EmployeesCreated != 1 || res.EmployeesSkipped != 1 {
+		t.Fatalf("employees created=%d skipped=%d, want 1 and 1", res.EmployeesCreated, res.EmployeesSkipped)
+	}
+	if res.AdvancePaymentsCreated != 2 || len(advRepo.upserted) != 2 {
+		t.Fatalf("AdvancePaymentsCreated=%d upserted=%d, want 2", res.AdvancePaymentsCreated, len(advRepo.upserted))
+	}
+	newEmp := empRepo.byCCCD["045307003260"]
+	if newEmp == nil {
+		t.Fatal("expected new employee 045307003260 to be created")
+	}
+	if newEmp.Mobile != "" {
+		t.Fatalf("new employee mobile = %q, want empty when workbook phone belongs to another employee", newEmp.Mobile)
+	}
+	if existingTarget.Mobile != "0901234567" {
+		t.Fatalf("existing employee mobile = %q, want original 0901234567 preserved", existingTarget.Mobile)
+	}
+	// ZNS must target only existingTarget's own phone, never existingHolder's colliding phone.
+	if len(res.EmployeeZNSData) != 1 || res.EmployeeZNSData[0].Mobile != "0901234567" {
+		t.Fatalf("EmployeeZNSData = %+v, want only existingTarget with 0901234567", res.EmployeeZNSData)
+	}
+}
+
 type fixtureEventBus struct{ domain.EventBus }
 
 func (e *fixtureEventBus) Publish(_ context.Context, _ ...domain.DomainEvent) error { return nil }
@@ -548,8 +650,14 @@ func (r *fixtureEmployeeRepo) GetByCCCD(_ context.Context, cccd string) (*domain
 	}
 	return nil, domain.NewNotFoundError("nhân viên")
 }
-func (r *fixtureEmployeeRepo) ListByMobile(_ context.Context, _ string) ([]*domain.Employee, error) {
-	return nil, nil
+func (r *fixtureEmployeeRepo) ListByMobile(_ context.Context, mobile string) ([]*domain.Employee, error) {
+	var out []*domain.Employee
+	for _, e := range r.byCCCD {
+		if e.Mobile == mobile && mobile != "" {
+			out = append(out, e)
+		}
+	}
+	return out, nil
 }
 func (r *fixtureEmployeeRepo) ExistsByCCCD(_ context.Context, cccd string) (bool, error) {
 	_, ok := r.byCCCD[cccd]

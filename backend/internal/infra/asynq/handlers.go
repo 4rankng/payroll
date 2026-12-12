@@ -3,6 +3,7 @@ package asynq
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 
 	asynqlib "github.com/hibiken/asynq"
@@ -328,6 +329,9 @@ func (h *Handlers) HandleImportJob(ctx context.Context, t *asynqlib.Task) error 
 	logger.Info("Processing import job task", "job_id", p.JobID, "for_month", p.ForMonth)
 
 	if err := h.importJobWorker.ProcessJob(ctx, p.JobID, p.ForMonth); err != nil {
+		if errors.Is(err, workers.ErrPermanentImportFailure) {
+			return fmt.Errorf("%w: %v", asynqlib.SkipRetry, err)
+		}
 		return fmt.Errorf("import job failed: %w", err)
 	}
 

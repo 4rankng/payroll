@@ -176,6 +176,15 @@ func (h *AdvancePaymentHandler) ImportFlexPayFile(c *gin.Context) {
 		return
 	}
 
+	// Guarded multipart receive FIRST (body cap, filename/extension gate,
+	// size cap, magic sniff): it must wrap the request body before any
+	// PostForm read consumes it. After Receive has parsed the form, the
+	// PostForm reads below are memory-only.
+	fileContent, filename, ok := uploadguard.Receive(c, false)
+	if !ok {
+		return
+	}
+
 	// The salary month defaults to the server-derived period (day 20 of month
 	// M through day 8 of M+1 belongs to M), but the client may override it by
 	// sending a forMonth form field (YYYY-MM).
@@ -189,15 +198,6 @@ func (h *AdvancePaymentHandler) ImportFlexPayFile(c *gin.Context) {
 	}
 	if _, err := time.Parse("2006-01", forMonth); err != nil {
 		response.BadRequest(c, "Tháng (forMonth) không hợp lệ với định dạng YYYY-MM")
-		return
-	}
-
-	// Guarded multipart receive FIRST (body cap, filename/extension gate,
-	// size cap, magic sniff): it must wrap the request body before any
-	// PostForm read consumes it. After Receive has parsed the form, the
-	// PostForm read below is memory-only.
-	fileContent, filename, ok := uploadguard.Receive(c, false)
-	if !ok {
 		return
 	}
 
@@ -239,6 +239,14 @@ func (h *AdvancePaymentHandler) ImportFlexPayFile(c *gin.Context) {
 			assetReady := h.ensureAssetFileExists(c, existingAsset, fileContent, filename)
 			if !assetReady {
 				return
+			}
+			// Reset Redis progress to "pending" BEFORE enqueueing so an
+			// immediate client poll on GET /import/:id does not read the stale
+			// completed/failed result from the previous run of this asset.
+			if h.importProgressSvc != nil {
+				if err := h.importProgressSvc.StartImport(c.Request.Context(), existingAsset.ID, forMonth); err != nil {
+					observability.GetLogger().Warn("failed to reset import progress before re-enqueue", "asset_id", existingAsset.ID, "error", err)
+				}
 			}
 
 			if err := h.asynqClient.EnqueueImportJob(existingAsset.ID, forMonth); err != nil {
@@ -292,6 +300,12 @@ func (h *AdvancePaymentHandler) ImportFlexPayFile(c *gin.Context) {
 		}
 		response.InternalServerError(c, "Không thể tạo record cho file")
 		return
+	}
+
+	if h.importProgressSvc != nil {
+		if err := h.importProgressSvc.StartImport(c.Request.Context(), createdAsset.ID, forMonth); err != nil {
+			observability.GetLogger().Warn("failed to initialize import progress before enqueue", "asset_id", createdAsset.ID, "error", err)
+		}
 	}
 
 	// Enqueue async processing using Asynq

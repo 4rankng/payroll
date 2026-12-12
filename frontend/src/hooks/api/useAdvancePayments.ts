@@ -360,10 +360,22 @@ export function useImportFlexTemplate(options?: ImportPollingOptions) {
       if (result) {
         const errorCount = result.errorCount ?? result.errors?.length ?? 0;
         const limitCount = result.advancePaymentsCreated ?? 0;
-        if (errorCount > 0) {
-          showSuccessNotification(
-            `Đã xử lý ${result.totalRows} dòng: ${result.employeesCreated} NV mới, ${limitCount} hạn mức ứng, ${errorCount} dòng lỗi`,
-          );
+        const succeededCount =
+          (result.employeesCreated ?? 0) +
+          (result.employeesSkipped ?? 0) +
+          limitCount;
+        if (errorCount > 0 && succeededCount === 0) {
+          toast({
+            variant: "destructive",
+            title: "Nhập bảng lương thất bại",
+            description: `Không thể nhập ${errorCount} dòng lỗi. Xem chi tiết trong hộp thoại.`,
+          });
+        } else if (errorCount > 0) {
+          toast({
+            variant: "warning",
+            title: "Nhập bảng lương hoàn tất kèm cảnh báo",
+            description: `Đã xử lý ${result.totalRows} dòng: ${result.employeesCreated} NV mới, ${limitCount} hạn mức ứng, ${errorCount} dòng lỗi`,
+          });
         } else {
           showSuccessNotification(
             `Nhập file thành công: ${result.totalRows} dòng, ${result.employeesCreated} nhân viên mới, ${limitCount} hạn mức ứng`,

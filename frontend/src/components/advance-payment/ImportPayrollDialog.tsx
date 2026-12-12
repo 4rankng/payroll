@@ -163,10 +163,20 @@ export function ImportPayrollDialog({ open, onOpenChange }: ImportPayrollDialogP
     });
   }, [selectedFile, forceReprocess, selectedMonth, importTemplateMutation]);
 
+  const handleOpenChange = useCallback(
+    (nextOpen: boolean) => {
+      if (!nextOpen) {
+        if (importTemplateMutation.isPending) return;
+        resetState();
+      }
+      onOpenChange(nextOpen);
+    },
+    [importTemplateMutation.isPending, onOpenChange, resetState],
+  );
+
   const handleClose = useCallback(() => {
-    onOpenChange(false);
-    resetState();
-  }, [onOpenChange, resetState]);
+    handleOpenChange(false);
+  }, [handleOpenChange]);
   const statusLabel = importStatus === "pending"
     ? "Đang chờ xử lý..."
     : importStatus === "processing"
@@ -174,7 +184,7 @@ export function ImportPayrollDialog({ open, onOpenChange }: ImportPayrollDialogP
       : "Đang nhập...";
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open={open} onOpenChange={handleOpenChange}>
       <DialogContent className="max-w-md gap-0 overflow-hidden" contentPadding="none" hideCloseButton>
         <DialogNavyHeader
           title="Nhập bảng lương"

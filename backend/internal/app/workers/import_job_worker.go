@@ -2,10 +2,12 @@ package workers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"api-server/internal/app/dto"
 	"api-server/internal/app/services/advance_payment"
@@ -13,6 +15,10 @@ import (
 	"api-server/internal/domain"
 	"api-server/internal/pkg/excelkit"
 )
+
+// ErrPermanentImportFailure marks input/file failures that will never succeed
+// on Asynq retry (missing file, corrupt workbook, missing required sheet/rows).
+var ErrPermanentImportFailure = errors.New("permanent import failure")
 
 // ImportJobWorker processes import jobs asynchronously
 type ImportJobWorker struct {
@@ -84,7 +90,7 @@ func (w *ImportJobWorker) processJob(ctx context.Context, jobID uint, forMonth s
 	// Process the Excel file
 	result, err := w.processExcelFile(ctx, asset, forMonth)
 	if err != nil {
-		w.markJobFailed(ctx, asset, err.Error())
+		w.markJobFailed(ctx, asset, formatImportErrorMessage(err))
 		return err
 	}
 
@@ -134,7 +140,7 @@ func (w *ImportJobWorker) processExcelFile(ctx context.Context, asset *domain.As
 
 	// Check if file exists
 	if _, err := os.Stat(filePath); os.IsNotExist(err) {
-		return nil, fmt.Errorf("file not found: %s", filePath)
+		return nil, fmt.Errorf("%w: không tìm thấy tệp bảng lương trên máy chủ", ErrPermanentImportFailure)
 	}
 
 	// Open the Excel file
@@ -151,7 +157,7 @@ func (w *ImportJobWorker) processExcelFile(ctx context.Context, asset *domain.As
 	// Parse with excelize
 	xlsxFile, err := excelkit.OpenReader(file)
 	if err != nil {
-		return nil, fmt.Errorf("failed to parse Excel file: %w", err)
+		return nil, fmt.Errorf("%w: không thể đọc file Excel (%v)", ErrPermanentImportFailure, err)
 	}
 	defer func() {
 		if closeErr := xlsxFile.Close(); closeErr != nil {
@@ -174,6 +180,9 @@ func (w *ImportJobWorker) processExcelFile(ctx context.Context, asset *domain.As
 	// advance_payment_imports.
 	result, err := w.importService.ImportFlexPayFile(ctx, xlsxFile, forMonth, asset.ID, createdBy, asset.CreatedAt, progressCB)
 	if err != nil {
+		if errors.Is(err, advance_payment.ErrInvalidFlexPayWorkbook) {
+			return nil, fmt.Errorf("%w: %v", ErrPermanentImportFailure, strings.TrimPrefix(err.Error(), advance_payment.ErrInvalidFlexPayWorkbook.Error()+": "))
+		}
 		return nil, err
 	}
 
@@ -203,6 +212,13 @@ func (w *ImportJobWorker) logJobSuccess(jobID uint, result *dto.ImportFlexPayFil
 		"job_id", jobID,
 		"total_rows", result.TotalRows,
 		"employees_created", result.EmployeesCreated)
+}
+
+func formatImportErrorMessage(err error) string {
+	msg := err.Error()
+	msg = strings.TrimPrefix(msg, ErrPermanentImportFailure.Error()+": ")
+	msg = strings.TrimPrefix(msg, advance_payment.ErrInvalidFlexPayWorkbook.Error()+": ")
+	return strings.TrimSpace(msg)
 }
 
 func resolveImportForMonth(selectedForMonth string) string {
