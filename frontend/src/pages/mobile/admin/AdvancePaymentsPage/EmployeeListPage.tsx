@@ -56,6 +56,7 @@ const EmployeeListPage = () => {
         <div className="flex gap-2">
           <MobileSearchInput
             value={page.flexPaySearchInput}
+            onChange={page.setFlexPaySearchInput}
             onSearch={page.handleFlexPaySearch}
             placeholder="Tìm tên hoặc CCCD..."
             className="h-11"
@@ -72,15 +73,23 @@ const EmployeeListPage = () => {
           </Button>
         </div>
 
-        {/* Month + sort — one console filter row */}
-        <div className="console-filter-bar">
+        {/* Month + sort — two-row mobile filter block */}
+        <div className="space-y-1.5">
           <Select
             value={page.selectedViewMonth ?? ""}
             onValueChange={(v) => page.setSelectedViewMonth(v || undefined)}
           >
-            <SelectTrigger aria-label="Tháng ứng lương" className="h-11 min-w-0 flex-1">
-              <Calendar className="h-4 w-4 mr-2 text-muted-foreground shrink-0" />
-              <SelectValue placeholder="Chọn tháng" />
+            <SelectTrigger
+              aria-label="Tháng ứng lương"
+              className="h-auto min-h-11 w-full sm:h-auto sm:min-h-11 [&>span]:line-clamp-none [&>svg]:shrink-0"
+            >
+              <div className="flex min-w-0 items-center gap-2 text-left">
+                <Calendar
+                  className="h-4 w-4 shrink-0 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <SelectValue placeholder="Chọn tháng" />
+              </div>
             </SelectTrigger>
             <SelectContent>
               {page.availableMonths.length === 0 ? (
@@ -97,40 +106,51 @@ const EmployeeListPage = () => {
             </SelectContent>
           </Select>
 
-          <Select
-            value={page.flexPayFilters.sortBy ?? "max_advance_amount"}
-            onValueChange={page.handleFlexPaySort}
-          >
-            <SelectTrigger aria-label="Sắp xếp nhân viên" className="h-11 min-w-0 flex-1">
-              <SelectValue placeholder="Sắp xếp theo" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="max_advance_amount">Hạn mức</SelectItem>
-              <SelectItem value="utilized_amount">Đã dùng</SelectItem>
-              <SelectItem value="pending_amount">Chờ xử lý</SelectItem>
-              <SelectItem value="available_amount">Có thể ứng</SelectItem>
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            variant="outline"
-            className="h-11 min-w-20 shrink-0"
-            onClick={() =>
-              page.handleFlexPaySort(
-                page.flexPayFilters.sortBy ?? "max_advance_amount",
-              )
-            }
-          >
-            {page.flexPayFilters.sortOrder === "ASC" ? "Tăng" : "Giảm"}
-          </Button>
+          <div className="console-filter-bar">
+            <Select
+              value={page.flexPayFilters.sortBy ?? "max_advance_amount"}
+              onValueChange={page.handleFlexPaySort}
+            >
+              <SelectTrigger
+                aria-label="Sắp xếp nhân viên"
+                className="h-auto min-h-11 min-w-0 flex-1 sm:h-auto sm:min-h-11 [&>span]:line-clamp-none [&>svg]:shrink-0"
+              >
+                <SelectValue placeholder="Sắp xếp theo" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="max_advance_amount">Hạn mức</SelectItem>
+                <SelectItem value="utilized_amount">Đã dùng</SelectItem>
+                <SelectItem value="pending_amount">Chờ xử lý</SelectItem>
+                <SelectItem value="available_amount">Có thể ứng</SelectItem>
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              variant="outline"
+              className="h-11 min-h-11 min-w-20 shrink-0 sm:h-11"
+              onClick={() =>
+                page.handleFlexPaySort(
+                  page.flexPayFilters.sortBy ?? "max_advance_amount",
+                )
+              }
+            >
+              {page.flexPayFilters.sortOrder === "ASC" ? "Tăng" : "Giảm"}
+            </Button>
+          </div>
         </div>
 
         {/* Employee list */}
         <AdvancePaymentMobileEmployeeList
-          employees={page.flexPayEmployees}
+          employees={page.flexPaySearchState.items}
           onEmployeePress={handleViewEmployeeDetail}
-          pagination={page.flexPayPagination}
+          pagination={
+            page.flexPaySearchState.isInterim ? undefined : page.flexPayPagination
+          }
           onPageChange={page.handleFlexPayPageChange}
+          searchTerm={page.flexPaySearchState.searchTerm}
+          isSearching={page.flexPaySearchState.isSearching}
+          isLoading={page.flexPayIsLoading}
+          resultCount={page.flexPaySearchState.resultCount}
         />
       </div>
 

@@ -13,13 +13,15 @@ export function useDebouncedInput(
   externalValue: string,
   onCommit: (value: string) => void,
   debounceMs = 300,
+  onChange?: (value: string) => void,
 ) {
   const [localValue, setLocalValue] = useState(externalValue);
-  const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  // Stable ref — never causes the useCallback below to re-create
+  const timerRef = useRef<number | undefined>(undefined);
+  // Stable refs — never cause the callbacks below to re-create
   const onCommitRef = useRef(onCommit);
   useEffect(() => { onCommitRef.current = onCommit; }, [onCommit]);
-
+  const onChangeRef = useRef(onChange);
+  useEffect(() => { onChangeRef.current = onChange; }, [onChange]);
   // Sync inward only on external clear
   useEffect(() => {
     if (externalValue === '') setLocalValue('');
@@ -29,21 +31,23 @@ export function useDebouncedInput(
     (e: React.ChangeEvent<HTMLInputElement>) => {
       const value = e.target.value;
       setLocalValue(value);
-      if (timerRef.current) clearTimeout(timerRef.current);
-      timerRef.current = setTimeout(() => onCommitRef.current(value), debounceMs);
+      onChangeRef.current?.(value);
+      window.clearTimeout(timerRef.current);
+      timerRef.current = window.setTimeout(() => onCommitRef.current(value), debounceMs);
     },
     [debounceMs],
   );
 
   const handleClear = useCallback(() => {
-    if (timerRef.current) clearTimeout(timerRef.current);
+    window.clearTimeout(timerRef.current);
     setLocalValue('');
+    onChangeRef.current?.('');
     onCommitRef.current('');
   }, []);
 
   useEffect(() => {
     return () => {
-      if (timerRef.current) clearTimeout(timerRef.current);
+      window.clearTimeout(timerRef.current);
     };
   }, []);
 

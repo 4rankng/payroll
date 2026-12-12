@@ -7,11 +7,11 @@ import { cn } from '@/lib/utils';
 interface MobileSearchInputProps {
   value: string;
   onSearch: (value: string) => void;
+  onChange?: (value: string) => void;
   placeholder?: string;
   className?: string;
   debounceMs?: number;
 }
-
 /**
  * Full-height (h-11) search input for mobile pages.
  * Owns local state + debounce so the parent only receives committed values.
@@ -19,21 +19,27 @@ interface MobileSearchInputProps {
 export const MobileSearchInput = React.memo(function MobileSearchInput({
   value,
   onSearch,
+  onChange,
   placeholder = 'Tìm kiếm...',
   className,
   debounceMs = 300,
 }: MobileSearchInputProps) {
-  const { localValue, handleChange, handleClear } = useDebouncedInput(value, onSearch, debounceMs);
+  const { localValue, handleChange, handleClear } = useDebouncedInput(
+    value,
+    onSearch,
+    debounceMs,
+    onChange,
+  );
 
   return (
-    <div className={cn('relative flex-1', className)}>
+    <div className={cn('relative min-w-0 flex-1', className)}>
       <SearchLg className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground pointer-events-none" aria-hidden="true" />
       <Input
         placeholder={placeholder}
         value={localValue}
         onChange={handleChange}
         aria-label={placeholder}
-        className="h-11 rounded-lg border-border bg-card pl-9 pr-11 sm:pl-9 sm:pr-11"
+        className="h-11 rounded-lg border-border bg-card pl-9 pr-11 text-base sm:h-11 sm:pl-9 sm:pr-11"
       />
       {localValue && (
         <button

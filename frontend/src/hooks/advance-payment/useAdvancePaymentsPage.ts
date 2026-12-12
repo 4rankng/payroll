@@ -10,17 +10,21 @@ import {
   useExportFlexPayEmployees,
   useAvailableMonths,
 } from "@/hooks/api/useAdvancePayments";
-import { GroupedStatCard, StatItem } from "@/components/shared/GroupedStatCard";
+import type { StatItem } from "@/components/shared/GroupedStatCard";
 import { formatCurrency } from "@/utils/formatters";
-import { Wallet, TrendingUp } from "lucide-react";
+import {
+  matchesSearchFields,
+  resolveSearchListState,
+} from "@/utils/textSearch";
 import type {
   AdvancePaymentFilters,
+  AdvancePaymentListItem,
   AdvancePaymentRequestStatus,
   FlexPayEmployeeFilters,
+  FlexPayEmployeeListItem,
 } from "@/types/api/advance-payment.types";
 
-export function useAdvancePaymentsPage(options?: { employeesTabActive?: boolean }) {
-  const employeesTabActive = options?.employeesTabActive ?? false;
+export function useAdvancePaymentsPage(_options?: { employeesTabActive?: boolean }) {
   const [filters, setFilters] = useState<AdvancePaymentFilters>({
     page: 1,
     pageSize: 20,
@@ -59,17 +63,18 @@ export function useAdvancePaymentsPage(options?: { employeesTabActive?: boolean 
 
   const [cancelConfirmId, setCancelConfirmId] = useState<number | null>(null);
 
-  const { data: requestsResponse } = useAdvancePayments(filters);
+  const requestsQuery = useAdvancePayments(filters);
+  const requestsResponse = requestsQuery.data;
   const { data: summary, isLoading: summaryLoading } =
     useAdvancePaymentSummary({ forMonth: selectedMonth === "all" ? undefined : selectedMonth });
-  const { data: flexPayResponse } = useFlexPayEmployees(flexPayFilters);
+  const flexPayQuery = useFlexPayEmployees(flexPayFilters);
+  const flexPayResponse = flexPayQuery.data;
   const { data: availableMonthsData } = useAvailableMonths();
 
   const requests = useMemo(
     () =>
       Array.isArray(requestsResponse?.data)
-        ? (requestsResponse!
-            .data as import("@/types/api/advance-payment.types").AdvancePaymentListItem[])
+        ? (requestsResponse.data as AdvancePaymentListItem[])
         : [],
     [requestsResponse],
   );
@@ -78,12 +83,151 @@ export function useAdvancePaymentsPage(options?: { employeesTabActive?: boolean 
   const flexPayEmployees = useMemo(
     () =>
       Array.isArray(flexPayResponse?.data)
-        ? (flexPayResponse!
-            .data as import("@/types/api/advance-payment.types").FlexPayEmployeeListItem[])
+        ? (flexPayResponse.data as FlexPayEmployeeListItem[])
         : [],
     [flexPayResponse],
   );
   const flexPayPagination = flexPayResponse?.pagination;
+  const flexPayIsLoading = Boolean(flexPayQuery.isLoading);
+  const flexPayIsFetching = Boolean(flexPayQuery.isFetching);
+  const flexPayIsPlaceholderData = Boolean(flexPayQuery.isPlaceholderData);
+  const requestsIsLoading = Boolean(requestsQuery.isLoading);
+  const requestsIsFetching = Boolean(requestsQuery.isFetching);
+  const requestsIsPlaceholderData = Boolean(requestsQuery.isPlaceholderData);
+
+  const [cachedFlexPayPool, setCachedFlexPayPool] = useState<{
+    month: string;
+    items: FlexPayEmployeeListItem[];
+  }>({ month: selectedMonth, items: [] });
+
+  useEffect(() => {
+    const hasCommittedSearch = Boolean((flexPayFilters.search ?? "").trim());
+    setCachedFlexPayPool((prev) => {
+      const isSettledUnfiltered =
+        !hasCommittedSearch &&
+        !flexPayIsLoading &&
+        !flexPayIsPlaceholderData &&
+        flexPayResponse !== undefined;
+
+      if (prev.month !== selectedMonth) {
+        return isSettledUnfiltered
+          ? { month: selectedMonth, items: flexPayEmployees }
+          : { month: selectedMonth, items: [] };
+      }
+
+      if (isSettledUnfiltered && prev.items !== flexPayEmployees) {
+        return { month: selectedMonth, items: flexPayEmployees };
+      }
+
+      return prev;
+    });
+  }, [
+    selectedMonth,
+    flexPayFilters.search,
+    flexPayIsLoading,
+    flexPayIsPlaceholderData,
+    flexPayResponse,
+    flexPayEmployees,
+  ]);
+
+  const requestPoolKey = `${selectedMonth}::${filters.status ?? "all"}`;
+  const [cachedRequestsPool, setCachedRequestsPool] = useState<{
+    key: string;
+    items: AdvancePaymentListItem[];
+  }>({ key: requestPoolKey, items: [] });
+
+  useEffect(() => {
+    const hasCommittedSearch = Boolean((filters.search ?? "").trim());
+    setCachedRequestsPool((prev) => {
+      const isSettledUnfiltered =
+        !hasCommittedSearch &&
+        !requestsIsLoading &&
+        !requestsIsPlaceholderData &&
+        requestsResponse !== undefined;
+
+      if (prev.key !== requestPoolKey) {
+        return isSettledUnfiltered
+          ? { key: requestPoolKey, items: requests }
+          : { key: requestPoolKey, items: [] };
+      }
+
+      if (isSettledUnfiltered && prev.items !== requests) {
+        return { key: requestPoolKey, items: requests };
+      }
+
+      return prev;
+    });
+  }, [
+    requestPoolKey,
+    filters.search,
+    requestsIsLoading,
+    requestsIsPlaceholderData,
+    requestsResponse,
+    requests,
+  ]);
+
+  const flexPaySearchState = useMemo(
+    () =>
+      resolveSearchListState({
+        serverItems: flexPayEmployees,
+        cachedBaseItems:
+          cachedFlexPayPool.month === selectedMonth ? cachedFlexPayPool.items : [],
+        getKey: (emp) => `${emp.employeeId}-${emp.project?.id ?? ""}`,
+        liveSearch: flexPaySearchInput,
+        committedSearch: flexPayFilters.search,
+        isLoading: flexPayIsLoading,
+        isFetching: flexPayIsFetching,
+        isPlaceholderData: flexPayIsPlaceholderData,
+        serverTotalRecords: flexPayPagination?.totalRecords,
+        matchesItem: (emp, query) => {
+          const mobile =
+            "mobile" in emp && typeof emp.mobile === "string"
+              ? emp.mobile
+              : undefined;
+          return matchesSearchFields(query, [emp.fullname, emp.cccd, mobile]);
+        },
+      }),
+    [
+      flexPayEmployees,
+      cachedFlexPayPool,
+      selectedMonth,
+      flexPaySearchInput,
+      flexPayFilters.search,
+      flexPayIsLoading,
+      flexPayIsFetching,
+      flexPayIsPlaceholderData,
+      flexPayPagination?.totalRecords,
+    ],
+  );
+
+  const requestsSearchState = useMemo(
+    () =>
+      resolveSearchListState({
+        serverItems: requests,
+        cachedBaseItems:
+          cachedRequestsPool.key === requestPoolKey ? cachedRequestsPool.items : [],
+        getKey: (req) => String(req.id),
+        liveSearch: searchInput,
+        committedSearch: filters.search,
+        isLoading: requestsIsLoading,
+        isFetching: requestsIsFetching,
+        isPlaceholderData: requestsIsPlaceholderData,
+        serverTotalRecords: pagination?.totalRecords,
+        matchesItem: (req, query) =>
+          matchesSearchFields(query, [req.employeeName, req.employeeCCCD]),
+      }),
+    [
+      requests,
+      cachedRequestsPool,
+      requestPoolKey,
+      searchInput,
+      filters.search,
+      requestsIsLoading,
+      requestsIsFetching,
+      requestsIsPlaceholderData,
+      pagination?.totalRecords,
+    ],
+  );
   const flexPayMonth = selectedMonth;
   const availableMonths = useMemo(
     () => Array.isArray(availableMonthsData?.data) ? availableMonthsData.data : [],
@@ -277,12 +421,22 @@ export function useAdvancePaymentsPage(options?: { employeesTabActive?: boolean 
     setFilters,
     flexPayFilters,
     searchInput,
+    setSearchInput,
     flexPaySearchInput,
+    setFlexPaySearchInput,
     selectedMonth,
     setSelectedMonth,
     requests,
+    requestsIsLoading,
+    requestsIsFetching,
+    requestsIsPlaceholderData,
+    requestsSearchState,
     pagination,
     flexPayEmployees,
+    flexPayIsLoading,
+    flexPayIsFetching,
+    flexPayIsPlaceholderData,
+    flexPaySearchState,
     flexPayPagination,
     flexPayMonth,
     availableMonths,

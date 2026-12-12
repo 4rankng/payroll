@@ -13,6 +13,8 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import { Loader2 } from "lucide-react";
+import { EmptyState } from "@/components/shared/EmptyState";
 import { MobileSearchInput } from "@/components/shared/MobileSearchInput";
 import { MobilePagination } from "@/components/shared/MobilePagination";
 import { StatusFilterBar } from "@/components/advance-payment/StatusFilterBar";
@@ -71,6 +73,7 @@ import { vi } from "date-fns/locale";
 import { formatCurrency } from "@/utils/formatters";
 import { cn } from "@/lib/utils";
 import type { AdminAttendanceResponse } from "@/types/api/attendance.types";
+import type { AdvancePaymentRequestStatus } from "@/types/api/advance-payment.types";
 import {
   canApproveAttendance,
   canCreditAttendanceQuota,
@@ -524,38 +527,76 @@ const AdvancePaymentsPageMobile = () => {
             {page.statusCounts?.all ?? 0}
           </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="space-y-2">
           <MobileSearchInput
             value={page.searchInput}
+            onChange={page.setSearchInput}
             onSearch={page.handleSearch}
             placeholder="Tìm tên hoặc CCCD..."
-            className="min-w-0 flex-1"
+            className="w-full"
           />
-          {/* Horizontally scrollable filter bar with right-edge fade hint */}
-          <div className="relative shrink-0">
-            <div className="overflow-x-auto pb-0.5 scrollbar-none">
-              <StatusFilterBar
-                value={((page.filters.status as string) || "all") as import("@/types/api/advance-payment.types").AdvancePaymentRequestStatus | "all"}
-                onChange={page.handleStatusChange}
-                counts={page.statusCounts}
-                triggerClassName="h-11 min-w-[108px] rounded-lg border-utility-gray-300 bg-utility-gray-50 px-3 text-[13px]"
-              />
-            </div>
-          </div>
+          <StatusFilterBar
+            value={((page.filters.status as string) || "all") as AdvancePaymentRequestStatus | "all"}
+            onChange={page.handleStatusChange}
+            counts={page.statusCounts}
+            triggerClassName="h-11 min-h-11 w-full rounded-lg border-utility-gray-300 bg-utility-gray-50 px-3 text-[13px] sm:h-11 [&>span]:line-clamp-none [&>svg]:shrink-0"
+          />
         </div>
 
-        <AdvancePaymentMobileList
-          requests={page.requests}
-          isCancelling={page.cancelMutation.isPending}
-          cancellingId={page.cancelMutation.variables ?? undefined}
-          onCancel={handleRequestCancel}
-          onRetry={(id) => page.retryMutation.mutate(id)}
-          isRetrying={page.retryMutation.isPending}
-          retryingId={page.retryMutation.variables ?? undefined}
-          pollingIds={page.pollingIds}
-          pagination={page.pagination}
-          onPageChange={page.handlePageChange}
-        />
+        {page.requestsSearchState.hasActiveSearch && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+          >
+            <p className="min-w-0 break-words font-medium tabular-nums text-foreground">
+              {`${page.requestsSearchState.resultCount} kết quả cho "${page.requestsSearchState.searchTerm}"`}
+            </p>
+            {page.requestsSearchState.isSearching && (
+              <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-primary">
+                <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                Đang tìm…
+              </span>
+            )}
+          </div>
+        )}
+
+        {page.requestsSearchState.hasActiveSearch &&
+        page.requestsSearchState.items.length === 0 ? (
+          page.requestsSearchState.isSearching ? (
+            <div className="space-y-2.5" aria-hidden="true">
+              <div className="console-panel p-3.5">
+                <Skeleton className="h-16 w-full" />
+              </div>
+              <div className="console-panel p-3.5">
+                <Skeleton className="h-16 w-full" />
+              </div>
+            </div>
+          ) : (
+            <EmptyState
+              variant="search"
+              title="Không tìm thấy yêu cầu nào"
+              description={`Không có yêu cầu nào khớp với "${page.requestsSearchState.searchTerm}"`}
+              size="sm"
+              className="min-h-[168px] rounded-xl border border-dashed border-border bg-muted/40 py-7"
+            />
+          )
+        ) : (
+          <AdvancePaymentMobileList
+            requests={page.requestsSearchState.items}
+            isCancelling={page.cancelMutation.isPending}
+            cancellingId={page.cancelMutation.variables ?? undefined}
+            onCancel={handleRequestCancel}
+            onRetry={(id) => page.retryMutation.mutate(id)}
+            isRetrying={page.retryMutation.isPending}
+            retryingId={page.retryMutation.variables ?? undefined}
+            pollingIds={page.pollingIds}
+            pagination={
+              page.requestsSearchState.isInterim ? undefined : page.pagination
+            }
+            onPageChange={page.handlePageChange}
+          />
+        )}
       </MobileSurface>
       )}
 
@@ -581,7 +622,7 @@ const AdvancePaymentsPageMobile = () => {
             value={attendance.filters.status || "all"}
             onValueChange={attendance.handleStatusChange}
           >
-            <SelectTrigger className="h-11 w-full text-sm">
+            <SelectTrigger className="h-auto min-h-11 w-full text-sm sm:h-auto sm:min-h-11 [&>span]:line-clamp-none [&>svg]:shrink-0">
               <SelectValue placeholder="Trạng thái" />
             </SelectTrigger>
           <SelectContent>

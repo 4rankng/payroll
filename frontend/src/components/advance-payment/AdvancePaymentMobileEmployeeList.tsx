@@ -1,7 +1,8 @@
 import { memo, useCallback } from "react";
-import { ChevronRight, Users } from "lucide-react";
+import { ChevronRight, Loader2, Users } from "lucide-react";
 import { formatCurrency } from "@/utils/formatters";
 import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
 import { AccentStripCard } from "@/components/shared/AccentStripCard";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { MobilePagination, type PaginationInfo } from "@/components/shared/MobilePagination";
@@ -94,6 +95,10 @@ interface AdvancePaymentMobileEmployeeListProps {
   onEmployeePress: (emp: FlexPayEmployeeListItem) => void;
   pagination?: PaginationInfo | null;
   onPageChange?: (page: number) => void;
+  searchTerm?: string;
+  isSearching?: boolean;
+  isLoading?: boolean;
+  resultCount?: number;
 }
 
 export function AdvancePaymentMobileEmployeeList({
@@ -101,13 +106,84 @@ export function AdvancePaymentMobileEmployeeList({
   onEmployeePress,
   pagination,
   onPageChange,
+  searchTerm,
+  isSearching = false,
+  isLoading = false,
+  resultCount,
 }: AdvancePaymentMobileEmployeeListProps) {
   const handlePress = useCallback(
     (emp: FlexPayEmployeeListItem) => { onEmployeePress(emp); },
     [onEmployeePress],
   );
 
+  const trimmedSearch = searchTerm?.trim() ?? "";
+  const hasActiveSearch = trimmedSearch.length > 0;
+  const displayedCount = resultCount ?? pagination?.totalRecords ?? employees.length;
+
+  const statusBar = hasActiveSearch ? (
+    <div
+      role="status"
+      aria-live="polite"
+      className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+    >
+      <p className="min-w-0 break-words font-medium tabular-nums text-foreground">
+        {`${displayedCount} kết quả cho "${trimmedSearch}"`}
+      </p>
+      {isSearching && (
+        <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-primary">
+          <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+          Đang tìm…
+        </span>
+      )}
+    </div>
+  ) : null;
+
   if (employees.length === 0) {
+    if (hasActiveSearch && isSearching) {
+      return (
+        <div className="space-y-2.5">
+          {statusBar}
+          <div className="space-y-2.5" aria-hidden="true">
+            <div className="console-panel p-4">
+              <Skeleton className="h-20 w-full" />
+            </div>
+            <div className="console-panel p-4">
+              <Skeleton className="h-20 w-full" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    if (hasActiveSearch) {
+      return (
+        <div className="space-y-2.5">
+          {statusBar}
+          <EmptyState
+            variant="search"
+            title="Không tìm thấy nhân viên nào"
+            description={`Không có nhân viên nào khớp với "${trimmedSearch}"`}
+          />
+        </div>
+      );
+    }
+
+    if (isLoading) {
+      return (
+        <div className="space-y-2.5" aria-label="Đang tải danh sách nhân viên">
+          <div className="console-panel p-4">
+            <Skeleton className="h-20 w-full" />
+          </div>
+          <div className="console-panel p-4">
+            <Skeleton className="h-20 w-full" />
+          </div>
+          <div className="console-panel p-4">
+            <Skeleton className="h-20 w-full" />
+          </div>
+        </div>
+      );
+    }
+
     return (
       <EmptyState
         icon={Users}
@@ -118,7 +194,8 @@ export function AdvancePaymentMobileEmployeeList({
   }
 
   return (
-    <>
+    <div className="space-y-2.5">
+      {statusBar}
       <div className="space-y-2.5">
         {employees.map((emp) => (
           <EmployeeCard
@@ -132,6 +209,6 @@ export function AdvancePaymentMobileEmployeeList({
       {pagination && onPageChange && (
         <MobilePagination pagination={pagination} onPageChange={onPageChange} />
       )}
-    </>
+    </div>
   );
 }
