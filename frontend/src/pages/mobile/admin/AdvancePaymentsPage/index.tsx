@@ -139,46 +139,67 @@ export function AttendanceMobileCard({
   return (
     <div className="console-panel p-3.5">
       <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="truncate text-sm font-semibold text-foreground">{row.employee_name}</p>
-          <p className="mt-0.5 max-w-full truncate text-xs text-muted-foreground">
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-sm font-semibold leading-5 text-foreground">
+            {row.employee_name}
+          </p>
+          <p className="mt-0.5 break-words text-xs leading-4 text-muted-foreground">
             {row.project_name || "—"}
           </p>
         </div>
-        <span className={cn("shrink-0 rounded-full border px-2 py-0.5 text-xs font-semibold", statusBadgeClass)}>
+        <span
+          className={cn(
+            "shrink-0 whitespace-nowrap rounded-full border px-2 py-0.5 text-xs font-semibold",
+            statusBadgeClass,
+          )}
+        >
           {statusLabel}
         </span>
       </div>
 
       {/* Clean metadata layout — no nested card boxes */}
       <div className="mt-2.5 space-y-1.5 border-t border-border/60 pt-2 text-xs">
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-muted-foreground shrink-0">Ngày:</span>
-            <span className="font-medium text-foreground truncate">{fmtDate(row.date)}</span>
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+          <div className="flex max-w-full min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-muted-foreground">Ngày:</span>
+            <span className="min-w-0 break-words font-medium tabular-nums text-foreground">
+              {fmtDate(row.date)}
+            </span>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-muted-foreground">Thu nhập:</span>
-            <span className="console-value font-financial font-semibold text-foreground tabular-nums">
+          <div className="flex max-w-full min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-muted-foreground">Thu nhập:</span>
+            <span className="console-value font-financial min-w-0 break-words font-semibold tabular-nums text-foreground">
               {row.earning_amount != null ? formatCurrency(row.earning_amount) : "—"}
             </span>
           </div>
         </div>
 
-        <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 min-w-0">
-            <span className="text-muted-foreground shrink-0">Vào:</span>
-            <span className="font-medium tabular-nums text-foreground">{fmtTime(row.check_in_time)}</span>
-            {row.check_in_gate ? (
-              <span className="text-[11px] text-muted-foreground truncate max-w-[100px]">({row.check_in_gate})</span>
-            ) : null}
+        <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1.5">
+          <div className="flex max-w-full min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-muted-foreground">Vào:</span>
+            <div className="min-w-0 break-words">
+              <span className="font-medium tabular-nums text-foreground">
+                {fmtTime(row.check_in_time)}
+              </span>
+              {row.check_in_gate ? (
+                <span className="ml-1 break-words text-[11px] text-muted-foreground">
+                  ({row.check_in_gate})
+                </span>
+              ) : null}
+            </div>
           </div>
-          <div className="flex items-center gap-1.5 shrink-0">
-            <span className="text-muted-foreground">Ra:</span>
-            <span className="font-medium tabular-nums text-foreground">{fmtTime(row.check_out_time)}</span>
-            {row.check_out_gate ? (
-              <span className="text-[11px] text-muted-foreground truncate max-w-[100px]">({row.check_out_gate})</span>
-            ) : null}
+          <div className="flex max-w-full min-w-0 items-baseline gap-1.5">
+            <span className="shrink-0 whitespace-nowrap text-muted-foreground">Ra:</span>
+            <div className="min-w-0 break-words">
+              <span className="font-medium tabular-nums text-foreground">
+                {fmtTime(row.check_out_time)}
+              </span>
+              {row.check_out_gate ? (
+                <span className="ml-1 break-words text-[11px] text-muted-foreground">
+                  ({row.check_out_gate})
+                </span>
+              ) : null}
+            </div>
           </div>
         </div>
       </div>

@@ -134,4 +134,53 @@ describe("AttendanceMobileCard", () => {
     fireEvent.click(repairButton);
     expect(onApprove).toHaveBeenCalledWith(corrupted);
   });
+
+  it("wraps long employee, project, date, and gate text without truncation while keeping 44px touch targets", () => {
+    const longRow: AdminAttendanceResponse = {
+      ...attendance,
+      employee_name: "Nguyễn Thị Thanh Hương Thảo Vy Phương Anh",
+      project_name: "Dự án Gia công Linh kiện Điện tử Nhà máy Hải Phòng 2",
+      date: "2026-07-25",
+      check_in_time: "2026-07-25T08:05:00+07:00",
+      check_in_gate: "Cổng chính Khu công nghiệp Tràng Duệ - Cửa bảo vệ số 2",
+      check_out_time: "2026-07-25T17:35:00+07:00",
+      check_out_gate: "Cổng phụ Bãi xe công nhân Phân xưởng B3",
+    };
+
+    const { container } = render(
+      <AttendanceMobileCard
+        row={longRow}
+        onViewMap={vi.fn()}
+        onApprove={vi.fn()}
+        onReject={vi.fn()}
+      />,
+    );
+
+    const employeeEl = screen.getByText(longRow.employee_name);
+    const projectEl = screen.getByText(longRow.project_name);
+    const dateEl = screen.getByText("25/07/2026");
+    const checkInGateEl = screen.getByText(`(${longRow.check_in_gate})`);
+    const checkOutGateEl = screen.getByText(`(${longRow.check_out_gate})`);
+
+    for (const el of [
+      employeeEl,
+      projectEl,
+      dateEl,
+      checkInGateEl,
+      checkOutGateEl,
+    ]) {
+      expect(el).toBeInTheDocument();
+      expect(el).toHaveClass("break-words");
+      expect(el.className).not.toMatch(/\btruncate\b|\bline-clamp-\d+\b|max-w-\[100px\]/);
+    }
+
+    // No element inside the card may use truncate or max-w-[100px].
+    expect(container.querySelector(".truncate")).toBeNull();
+    expect(container.querySelector("[class*='max-w-[100px]']")).toBeNull();
+
+    // All action buttons keep >= 44px mobile touch target floor.
+    for (const button of screen.getAllByRole("button")) {
+      expect(button).toHaveClass("min-h-11");
+    }
+  });
 });
