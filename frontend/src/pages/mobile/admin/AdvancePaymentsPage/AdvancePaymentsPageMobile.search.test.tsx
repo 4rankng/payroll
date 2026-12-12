@@ -265,4 +265,71 @@ describe("AdvancePaymentsPageMobile requests search sweep", () => {
     expect(screen.getByText("Lê Thị Sáng")).toBeInTheDocument();
     expect(screen.getByText("Nguyễn Văn An")).toBeInTheDocument();
   });
+
+  it("matches only employeeName and employeeCCCD (same fields as server) during interim search", async () => {
+    mocks.getAdvancePayments.mockImplementation(
+      (filters?: AdvancePaymentFilters) => {
+        if (filters?.search === "045307003260") {
+          return Promise.resolve({
+            data: [REQUESTS[0]],
+            pagination: { page: 1, pageSize: 20, totalPages: 1, totalRecords: 1 },
+          });
+        }
+        if (filters?.search === "LGD") {
+          return Promise.resolve({
+            data: [],
+            pagination: { page: 1, pageSize: 20, totalPages: 0, totalRecords: 0 },
+          });
+        }
+        return Promise.resolve({
+          data: REQUESTS,
+          pagination: { page: 1, pageSize: 20, totalPages: 1, totalRecords: 2 },
+        });
+      },
+    );
+
+    const queryClient = new QueryClient({
+      defaultOptions: {
+        queries: {
+          retry: false,
+          placeholderData: (previousData: unknown) => previousData,
+        },
+      },
+    });
+
+    render(
+      <QueryClientProvider client={queryClient}>
+        <MemoryRouter initialEntries={["/admin/advance-payments"]}>
+          <AdvancePaymentsPageMobile />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    await flushQueries();
+
+    const searchInput = screen.getByPlaceholderText("Tìm tên hoặc CCCD...");
+
+    // CCCD matches immediately because server searches e.fullname OR e.cccd.
+    fireEvent.change(searchInput, { target: { value: "045307003260" } });
+    expect(screen.getByText("Lê Thị Sáng")).toBeInTheDocument();
+    expect(screen.queryByText("Nguyễn Văn An")).not.toBeInTheDocument();
+    expect(screen.getByText('1 kết quả cho "045307003260"')).toBeInTheDocument();
+
+    // Project name/code is NOT searched by the server, so it must NOT flash interim rows.
+    fireEvent.change(searchInput, { target: { value: "LGD" } });
+    expect(screen.queryByText("Lê Thị Sáng")).not.toBeInTheDocument();
+    expect(screen.queryByText("Nguyễn Văn An")).not.toBeInTheDocument();
+    expect(screen.getByText('0 kết quả cho "LGD"')).toBeInTheDocument();
+    expect(screen.getByText("Đang tìm…")).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    await flushQueries();
+
+    expect(screen.queryByText("Đang tìm…")).not.toBeInTheDocument();
+    expect(screen.getByText("Không tìm thấy yêu cầu nào")).toBeInTheDocument();
+    expect(
+      screen.getByText('Không có yêu cầu nào khớp với "LGD"'),
+    ).toBeInTheDocument();
+  });
 });

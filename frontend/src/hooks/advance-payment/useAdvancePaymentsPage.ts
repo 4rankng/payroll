@@ -179,13 +179,9 @@ export function useAdvancePaymentsPage(_options?: { employeesTabActive?: boolean
         isFetching: flexPayIsFetching,
         isPlaceholderData: flexPayIsPlaceholderData,
         serverTotalRecords: flexPayPagination?.totalRecords,
-        matchesItem: (emp, query) => {
-          const mobile =
-            "mobile" in emp && typeof emp.mobile === "string"
-              ? emp.mobile
-              : undefined;
-          return matchesSearchFields(query, [emp.fullname, emp.cccd, mobile]);
-        },
+        // Must match GetEmployeeAdvanceStats SQL (e.fullname LIKE ? OR e.cccd LIKE ?).
+        matchesItem: (emp, query) =>
+          matchesSearchFields(query, [emp.fullname, emp.cccd]),
       }),
     [
       flexPayEmployees,
@@ -213,6 +209,8 @@ export function useAdvancePaymentsPage(_options?: { employeesTabActive?: boolean
         isFetching: requestsIsFetching,
         isPlaceholderData: requestsIsPlaceholderData,
         serverTotalRecords: pagination?.totalRecords,
+        // Must match AdvancePaymentRequestRepository.applyFilters SQL
+        // (e.fullname LIKE ? OR e.cccd LIKE ?).
         matchesItem: (req, query) =>
           matchesSearchFields(query, [req.employeeName, req.employeeCCCD]),
       }),

@@ -26,7 +26,7 @@ describe("textSearch helpers", () => {
     expect(normalizeSearchText(undefined)).toBe("");
   });
 
-  it("matches fullname, cccd, and mobile with accent-insensitive includes", () => {
+  it("matches only fullname and cccd (same fields as server, excluding mobile)", () => {
     expect(filterEmployeesBySearch(SAMPLE_EMPLOYEES, "le thi sang")).toEqual([
       SAMPLE_EMPLOYEES[0],
     ]);
@@ -36,9 +36,8 @@ describe("textSearch helpers", () => {
     expect(filterEmployeesBySearch(SAMPLE_EMPLOYEES, "001095")).toEqual([
       SAMPLE_EMPLOYEES[1],
     ]);
-    expect(filterEmployeesBySearch(SAMPLE_EMPLOYEES, "090333")).toEqual([
-      SAMPLE_EMPLOYEES[2],
-    ]);
+    // Server SQL only matches fullname and cccd, never mobile.
+    expect(filterEmployeesBySearch(SAMPLE_EMPLOYEES, "090333")).toEqual([]);
     expect(filterEmployeesBySearch(SAMPLE_EMPLOYEES, "   ")).toEqual(
       SAMPLE_EMPLOYEES,
     );
@@ -57,7 +56,7 @@ describe("textSearch helpers", () => {
       isPlaceholderData: false,
       serverTotalRecords: 3,
       matchesItem: (emp, query) =>
-        matchesSearchFields(query, [emp.fullname, emp.cccd, emp.mobile]),
+        matchesSearchFields(query, [emp.fullname, emp.cccd]),
     });
 
     expect(state.items).toEqual([SAMPLE_EMPLOYEES[0]]);
@@ -80,7 +79,7 @@ describe("textSearch helpers", () => {
       isPlaceholderData: true,
       serverTotalRecords: 3,
       matchesItem: (emp, query) =>
-        matchesSearchFields(query, [emp.fullname, emp.cccd, emp.mobile]),
+        matchesSearchFields(query, [emp.fullname, emp.cccd]),
     });
 
     expect(state.items).toEqual([SAMPLE_EMPLOYEES[0]]);
@@ -107,7 +106,7 @@ describe("textSearch helpers", () => {
       isPlaceholderData: false,
       serverTotalRecords: 12,
       matchesItem: (emp, query) =>
-        matchesSearchFields(query, [emp.fullname, emp.cccd, emp.mobile]),
+        matchesSearchFields(query, [emp.fullname, emp.cccd]),
     });
 
     expect(state.items).toEqual([serverOnlyMatch]);
@@ -128,11 +127,32 @@ describe("textSearch helpers", () => {
       isPlaceholderData: true,
       serverTotalRecords: 1,
       matchesItem: (emp, query) =>
-        matchesSearchFields(query, [emp.fullname, emp.cccd, emp.mobile]),
+        matchesSearchFields(query, [emp.fullname, emp.cccd]),
     });
 
     expect(state.items).toEqual(SAMPLE_EMPLOYEES);
     expect(state.hasActiveSearch).toBe(false);
     expect(state.isSearching).toBe(false);
+  });
+
+  it("does not return interim matches for fields the server does not search", () => {
+    const state = resolveSearchListState({
+      serverItems: SAMPLE_EMPLOYEES,
+      cachedBaseItems: SAMPLE_EMPLOYEES,
+      getKey: (emp) => String(emp.id),
+      liveSearch: "0912345678",
+      committedSearch: "",
+      isLoading: false,
+      isFetching: false,
+      isPlaceholderData: false,
+      serverTotalRecords: 3,
+      matchesItem: (emp, query) =>
+        matchesSearchFields(query, [emp.fullname, emp.cccd]),
+    });
+
+    expect(state.items).toEqual([]);
+    expect(state.hasActiveSearch).toBe(true);
+    expect(state.isSearching).toBe(true);
+    expect(state.resultCount).toBe(0);
   });
 });

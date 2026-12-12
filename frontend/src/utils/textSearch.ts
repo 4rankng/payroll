@@ -3,7 +3,6 @@ import { normalizeVietnamese } from "@/utils/vietnameseNormalization";
 export interface EmployeeSearchCandidate {
   fullname?: string | null;
   cccd?: string | null;
-  mobile?: string | null;
 }
 
 export interface SearchListResolutionParams<T> {
@@ -39,6 +38,11 @@ export function normalizeSearchText(value: string | null | undefined): string {
   return normalizeVietnamese(value).trim();
 }
 
+/**
+ * Checks whether any of the provided field values contains the normalized query.
+ * Callers MUST pass the exact same fields that the backing server endpoint matches,
+ * so interim client-side results never appear and then disappear once the server settles.
+ */
 export function matchesSearchFields(
   query: string,
   fields: ReadonlyArray<string | null | undefined>,
@@ -53,6 +57,11 @@ export function matchesSearchFields(
   );
 }
 
+/**
+ * Filters advance-payment employee rows using the exact fields matched by the server
+ * (`GetEmployeeAdvanceStats`: `e.fullname LIKE ? OR e.cccd LIKE ?`).
+ * Intentionally excludes `mobile` and other fields so interim matches agree with the server.
+ */
 export function filterEmployeesBySearch<T extends EmployeeSearchCandidate>(
   employees: readonly T[],
   query: string,
@@ -62,11 +71,7 @@ export function filterEmployeesBySearch<T extends EmployeeSearchCandidate>(
     return [...employees];
   }
   return employees.filter((employee) =>
-    matchesSearchFields(normalizedQuery, [
-      employee.fullname,
-      employee.cccd,
-      employee.mobile,
-    ]),
+    matchesSearchFields(normalizedQuery, [employee.fullname, employee.cccd]),
   );
 }
 
@@ -108,6 +113,8 @@ export function mergeUniqueByKey<T>(
  * Resolves the list shown during debounced + placeholderData-backed server search:
  * - While live input differs from committed search OR server query is loading/fetching/placeholder,
  *   filters the currently available rows client-side so non-matching rows never stay on screen.
+ * - `matchesItem` MUST inspect the exact same fields as the backing server query so interim rows
+ *   never flash in and disappear when the authoritative server response arrives.
  * - Once the authoritative server response for the committed term settles, renders serverItems directly.
  * - When search is cleared while the unfiltered query is still refetching placeholder data,
  *   restores cachedBaseItems immediately.

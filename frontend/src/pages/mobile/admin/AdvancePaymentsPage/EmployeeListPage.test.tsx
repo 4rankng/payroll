@@ -270,6 +270,74 @@ describe("Mobile EmployeeListPage", () => {
     expect(screen.queryByText("Chưa có dữ liệu")).not.toBeInTheDocument();
   });
 
+  it("does not flash interim rows for phone numbers not matched by the server", async () => {
+    const employeesWithMobile: Array<
+      FlexPayEmployeeListItem & { mobile?: string }
+    > = [
+      { ...EMPLOYEES[0], mobile: "0912345678" },
+      { ...EMPLOYEES[1], mobile: "0987654321" },
+    ];
+
+    let resolvePhoneSearch:
+      | ((value: {
+          data: FlexPayEmployeeListItem[];
+          pagination: {
+            page: number;
+            pageSize: number;
+            totalPages: number;
+            totalRecords: number;
+          };
+        }) => void)
+      | undefined;
+
+    mocks.getFlexPayEmployees.mockImplementation(
+      (filters?: FlexPayEmployeeFilters) => {
+        if (filters?.search === "0912345678") {
+          return new Promise((resolve) => {
+            resolvePhoneSearch = resolve;
+          });
+        }
+        return Promise.resolve({
+          data: employeesWithMobile,
+          pagination: { page: 1, pageSize: 20, totalPages: 1, totalRecords: 2 },
+        });
+      },
+    );
+
+    renderEmployeeListPage();
+    await flushQueries();
+
+    expect(screen.getByText("Lê Thị Sáng")).toBeInTheDocument();
+
+    const searchInput = screen.getByPlaceholderText("Tìm tên hoặc CCCD...");
+    fireEvent.change(searchInput, { target: { value: "0912345678" } });
+
+    // Server only searches fullname + cccd: phone number must NOT match interim.
+    expect(screen.queryByText("Lê Thị Sáng")).not.toBeInTheDocument();
+    expect(screen.getByText("Đang tìm…")).toBeInTheDocument();
+    expect(screen.getByText('0 kết quả cho "0912345678"')).toBeInTheDocument();
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(350);
+    });
+    expect(resolvePhoneSearch).toBeDefined();
+    expect(screen.queryByText("Lê Thị Sáng")).not.toBeInTheDocument();
+
+    await act(async () => {
+      resolvePhoneSearch?.({
+        data: [],
+        pagination: { page: 1, pageSize: 20, totalPages: 0, totalRecords: 0 },
+      });
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.queryByText("Đang tìm…")).not.toBeInTheDocument();
+    expect(screen.getByText("Không tìm thấy nhân viên nào")).toBeInTheDocument();
+    expect(
+      screen.getByText('Không có nhân viên nào khớp với "0912345678"'),
+    ).toBeInTheDocument();
+  });
+
   it("shows plain empty state when the month truly has no employees and search is empty", async () => {
     mocks.getFlexPayEmployees.mockResolvedValue({
       data: [],
