@@ -7,6 +7,7 @@ import {
   PowerOff,
   ScanFace,
 } from "lucide-react";
+import { SearchLg, X } from "@untitledui/icons";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import {
@@ -22,7 +23,6 @@ import {
 import { Button } from "@/components/ui/button";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { Skeleton } from "@/components/ui/skeleton";
-import { SearchBar } from "@/components/shared/SearchBar";
 import { EmptyState } from "@/components/shared/EmptyState";
 import { PageHeader } from "@/components/shared/PageHeader";
 import { getConsoleKicker } from "@/lib/console";
@@ -39,6 +39,7 @@ import {
   useToggleCheckInEnabled,
 } from "@/hooks/api/useProjectEmployees";
 import { useInfiniteScroll } from "@/hooks/use-infinite-scroll";
+import { useDebouncedInput } from "@/hooks/useDebouncedInput";
 import { cn } from "@/lib/utils";
 import type {
   CheckInConfigurationEmployee,
@@ -52,6 +53,10 @@ import {
   formatCheckInMonth,
   getCurrentCheckInMonthValue,
 } from "@/utils/checkInSettingsHelpers";
+import {
+  matchesSearchFields,
+  resolveSearchListState,
+} from "@/utils/textSearch";
 
 type BulkAction = "inactive" | "pending" | null;
 
@@ -67,7 +72,13 @@ export default function CheckInSettingsPage() {
 
   const [selectedProjectId, setSelectedProjectId] = useState<number | null>(null);
   const [status, setStatus] = useState<CheckInConfigurationStatus>("enabled");
-  const [search, setSearch] = useState("");
+  const [searchInput, setSearchInput] = useState("");
+  const [committedSearch, setCommittedSearch] = useState("");
+  const {
+    localValue: searchValue,
+    handleChange: handleSearchInputChange,
+    handleClear: handleClearSearch,
+  } = useDebouncedInput(searchInput, setCommittedSearch, 300, setSearchInput);
   const [selectedMonth, setSelectedMonth] = useState(getCurrentCheckInMonthValue);
   const [pendingEmployeeId, setPendingEmployeeId] = useState<number | null>(null);
   const [markTarget, setMarkTarget] = useState<{ employeeId: number; employeeName: string } | null>(null);
@@ -96,14 +107,14 @@ export default function CheckInSettingsPage() {
   }, [flexibleProjects, selectedProjectId]);
 
   const queryParams = useMemo(() => {
-    const trimmedSearch = search.trim();
+    const trimmedSearch = committedSearch.trim();
     return {
       pageSize: DEFAULT_CHECK_IN_PAGE_SIZE,
       status,
       month: selectedMonth,
       ...(trimmedSearch ? { search: trimmedSearch } : {}),
     };
-  }, [search, selectedMonth, status]);
+  }, [committedSearch, selectedMonth, status]);
 
   const configurationQuery = useInfiniteCheckInConfiguration(
     selectedProjectId ?? 0,
@@ -117,10 +128,110 @@ export default function CheckInSettingsPage() {
 
   const configuration = configurationQuery.data?.pages[0];
   const summary = configuration?.summary;
-  const employees = useMemo(
+  const serverEmployees = useMemo(
     () => flattenCheckInConfigurationEmployees(configurationQuery.data?.pages),
     [configurationQuery.data?.pages],
   );
+  const isConfigurationLoading = Boolean(configurationQuery.isLoading);
+  const isConfigurationFetching = Boolean(configurationQuery.isFetching);
+  const isConfigurationFetchingNextPage = Boolean(
+    configurationQuery.isFetchingNextPage,
+  );
+  const isConfigurationPlaceholderData = Boolean(
+    configurationQuery.isPlaceholderData,
+  );
+  const isSearchQueryFetching =
+    isConfigurationFetching && !isConfigurationFetchingNextPage;
+
+  const poolKey = `${selectedProjectId ?? "none"}::${status}::${selectedMonth}`;
+  const [cachedBasePool, setCachedBasePool] = useState<{
+    key: string;
+    items: CheckInConfigurationEmployee[];
+  }>({ key: poolKey, items: [] });
+
+  useEffect(() => {
+    const hasCommittedSearch = Boolean(committedSearch.trim());
+    setCachedBasePool((prev) => {
+      const isSettledUnfiltered =
+        !hasCommittedSearch &&
+        !isConfigurationLoading &&
+        !isConfigurationPlaceholderData &&
+        configuration !== undefined;
+
+      if (prev.key !== poolKey) {
+        return isSettledUnfiltered
+          ? { key: poolKey, items: serverEmployees }
+          : { key: poolKey, items: [] };
+      }
+
+      if (isSettledUnfiltered) {
+        const isUnchanged =
+          prev.items.length === serverEmployees.length &&
+          prev.items.every((item, index) => {
+            const next = serverEmployees[index];
+            return (
+              item === next ||
+              (item.assignment_id === next.assignment_id &&
+                item.employee_name === next.employee_name &&
+                item.employee_cccd === next.employee_cccd &&
+                item.employee_code === next.employee_code &&
+                item.check_in_enabled === next.check_in_enabled &&
+                item.pending_check_in_enable === next.pending_check_in_enable &&
+                item.attendance_count === next.attendance_count &&
+                item.last_check_in_at === next.last_check_in_at)
+            );
+          });
+        if (!isUnchanged) {
+          return { key: poolKey, items: serverEmployees };
+        }
+      }
+
+      return prev;
+    });
+  }, [
+    poolKey,
+    committedSearch,
+    isConfigurationLoading,
+    isConfigurationPlaceholderData,
+    configuration,
+    serverEmployees,
+  ]);
+
+  const searchState = useMemo(
+    () =>
+      resolveSearchListState({
+        serverItems: serverEmployees,
+        cachedBaseItems:
+          cachedBasePool.key === poolKey ? cachedBasePool.items : [],
+        getKey: (employee) => String(employee.assignment_id),
+        liveSearch: searchInput,
+        committedSearch,
+        isLoading: isConfigurationLoading,
+        isFetching: isSearchQueryFetching,
+        isPlaceholderData: isConfigurationPlaceholderData,
+        serverTotalRecords: configuration?.pagination.totalRecords,
+        // Must match ProjectEmployeeFilters.GetSearchFields() on the server:
+        // employee_name, employee_cccd, employee_code.
+        matchesItem: (employee, query) =>
+          matchesSearchFields(query, [
+            employee.employee_name,
+            employee.employee_cccd,
+            employee.employee_code,
+          ]),
+      }),
+    [
+      serverEmployees,
+      cachedBasePool,
+      poolKey,
+      searchInput,
+      committedSearch,
+      isConfigurationLoading,
+      isSearchQueryFetching,
+      isConfigurationPlaceholderData,
+      configuration?.pagination.totalRecords,
+    ],
+  );
+  const employees = searchState.items;
   const selectedProject = flexibleProjects.find(
     (project) => project.id === selectedProjectId,
   );
@@ -132,12 +243,12 @@ export default function CheckInSettingsPage() {
   const statusFilters = buildCheckInStatusFilters(summary);
   const isCurrentMonth = selectedMonth === getCurrentCheckInMonthValue();
   const { observerRef } = useInfiniteScroll({
-    hasMore: Boolean(configurationQuery.hasNextPage),
-    isLoading: configurationQuery.isFetchingNextPage,
+    hasMore: Boolean(configurationQuery.hasNextPage) && !searchState.isInterim,
+    isLoading: isConfigurationFetchingNextPage,
     onLoadMore: () => {
       void configurationQuery.fetchNextPage();
     },
-    enabled: employees.length > 0,
+    enabled: !searchState.isInterim && employees.length > 0,
     rootMargin: "320px",
     threshold: 0.1,
   });
@@ -175,7 +286,7 @@ export default function CheckInSettingsPage() {
 
   const handleExport = () => {
     if (!selectedProjectId || isExporting) return;
-    const trimmedSearch = search.trim();
+    const trimmedSearch = searchState.searchTerm;
     setActionError(null);
     void exportCheckInEmployees(selectedProjectId, {
       status,
@@ -207,12 +318,8 @@ export default function CheckInSettingsPage() {
   const handleProjectChange = (value: string) => {
     setSelectedProjectId(Number(value));
     setStatus("enabled");
-    setSearch("");
+    handleClearSearch();
     setActionError(null);
-  };
-
-  const handleSearchChange = (value: string) => {
-    setSearch(value);
   };
 
   const handleToggleEmployee = (employee: CheckInConfigurationEmployee) => {
@@ -391,13 +498,34 @@ export default function CheckInSettingsPage() {
                 <label htmlFor="check-in-employee-search" className="text-xs font-medium text-muted-foreground">
                   Tìm kiếm nhân viên
                 </label>
-                <SearchBar
-                  inputId="check-in-employee-search"
-                  searchTerm={search}
-                  onSearchChange={handleSearchChange}
-                  placeholder="Tên, CCCD hoặc mã nhân viên..."
-                  className="h-11 w-full rounded-md sm:h-9"
-                />
+                <div
+                  className={cn(
+                    "inline-flex h-11 min-h-11 w-full items-center gap-2 rounded-md px-3 py-0 text-base sm:h-9 sm:min-h-9 sm:px-2.5 sm:text-sm",
+                    "border border-border/60 bg-card text-muted-foreground",
+                    "hover:border-border hover:text-foreground transition-colors duration-100",
+                    "focus-within:border-ring focus-within:ring-2 focus-within:ring-ring/20",
+                  )}
+                >
+                  <SearchLg className="h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
+                  <input
+                    id="check-in-employee-search"
+                    type="text"
+                    value={searchValue}
+                    onChange={handleSearchInputChange}
+                    placeholder="Tên, CCCD hoặc mã nhân viên..."
+                    className="h-11 min-w-0 flex-1 bg-transparent text-base text-foreground outline-none placeholder:text-muted-foreground sm:h-8 sm:text-sm"
+                  />
+                  {searchValue && (
+                    <button
+                      type="button"
+                      onClick={handleClearSearch}
+                      className="-mr-2 flex h-11 w-11 shrink-0 items-center justify-center rounded-lg opacity-50 transition-all hover:bg-muted hover:opacity-100 sm:-mr-1.5 sm:h-8 sm:w-8"
+                      aria-label="Xóa tìm kiếm"
+                    >
+                      <X className="h-3.5 w-3.5" aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2 lg:justify-end">
@@ -413,7 +541,7 @@ export default function CheckInSettingsPage() {
                   aria-live="polite"
                 >
                   <span className="block font-semibold text-foreground">
-                    {configuration?.pagination.totalRecords ?? 0}
+                    {searchState.resultCount}
                   </span>
                   kết quả
                 </p>
@@ -422,7 +550,7 @@ export default function CheckInSettingsPage() {
                   variant="outline"
                   size="sm"
                   className="h-11 min-h-11 gap-1.5 px-3 text-sm sm:h-9 sm:min-h-0"
-                  disabled={isExporting || (configuration?.pagination.totalRecords ?? 0) === 0}
+                  disabled={isExporting || searchState.isSearching || searchState.resultCount === 0}
                   onClick={handleExport}
                   aria-label="Xuất danh sách tự chấm công ra Excel"
                 >
@@ -472,6 +600,24 @@ export default function CheckInSettingsPage() {
 
             <div className="console-panel">
               <div className="console-panel-body">
+            {searchState.hasActiveSearch ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground"
+              >
+                <p className="min-w-0 break-words font-medium tabular-nums text-foreground">
+                  {`${searchState.resultCount} kết quả cho "${searchState.searchTerm}"`}
+                </p>
+                {searchState.isSearching ? (
+                  <span className="inline-flex shrink-0 items-center gap-1.5 font-medium text-primary">
+                    <Loader2 className="h-3.5 w-3.5 shrink-0 animate-spin" aria-hidden="true" />
+                    Đang tìm…
+                  </span>
+                ) : null}
+              </div>
+            ) : null}
+
             {configurationQuery.isError && !configuration ? (
               <div className="rounded-xl border border-destructive/40 bg-destructive/5 px-4 py-10 text-center">
                 <h2 className="font-semibold text-foreground">Không thể tải danh sách</h2>
@@ -487,20 +633,40 @@ export default function CheckInSettingsPage() {
                   Thử lại
                 </Button>
               </div>
-            ) : configurationQuery.isLoading ? (
+            ) : isConfigurationLoading && !searchState.hasActiveSearch ? (
               <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4" aria-label="Đang tải nhân viên">
                 {Array.from({ length: 6 }).map((_, index) => (
                   <Skeleton key={index} className="h-[10.5rem] rounded-lg" />
                 ))}
               </div>
             ) : employees.length === 0 ? (
-              <div className="rounded-xl border border-dashed border-border px-4">
-                <EmptyState
-                  title={search ? "Không tìm thấy nhân viên" : "Không có nhân viên trong nhóm này"}
-                  description={search ? "Thử tên, CCCD hoặc mã nhân viên khác." : "Chọn nhóm khác để tiếp tục quản lý."}
-                  size="sm"
-                />
-              </div>
+              searchState.hasActiveSearch && searchState.isSearching ? (
+                <div
+                  className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3 2xl:grid-cols-4"
+                  aria-hidden="true"
+                >
+                  {Array.from({ length: 6 }).map((_, index) => (
+                    <Skeleton key={index} className="h-[10.5rem] rounded-lg" />
+                  ))}
+                </div>
+              ) : searchState.hasActiveSearch ? (
+                <div className="rounded-xl border border-dashed border-border px-4">
+                  <EmptyState
+                    variant="search"
+                    title="Không tìm thấy nhân viên nào"
+                    description={`Không có nhân viên nào khớp với "${searchState.searchTerm}"`}
+                    size="sm"
+                  />
+                </div>
+              ) : (
+                <div className="rounded-xl border border-dashed border-border px-4">
+                  <EmptyState
+                    title="Không có nhân viên trong nhóm này"
+                    description="Chọn nhóm khác để tiếp tục quản lý."
+                    size="sm"
+                  />
+                </div>
+              )
             ) : (
               <div
                 role="list"
@@ -521,7 +687,7 @@ export default function CheckInSettingsPage() {
               </div>
             )}
 
-            {employees.length > 0 ? (
+            {!searchState.isInterim && employees.length > 0 ? (
               <div
                 ref={observerRef}
                 className="flex min-h-11 items-center justify-center border-t border-border pt-3 text-xs text-muted-foreground"
