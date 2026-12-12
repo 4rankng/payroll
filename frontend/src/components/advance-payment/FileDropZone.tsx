@@ -44,7 +44,9 @@ export const FileDropZone = ({
 
   const handleInputChange = useCallback(
     (e: React.ChangeEvent<HTMLInputElement>) => {
-      onFileChange(e.target.files?.[0] || null);
+      const nextFile = e.target.files?.[0] || null;
+      onFileChange(nextFile);
+      e.target.value = "";
     },
     [onFileChange],
   );

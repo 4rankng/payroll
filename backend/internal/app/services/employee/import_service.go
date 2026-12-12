@@ -76,11 +76,14 @@ func (s *ImportService) ParseEmployeeExcel(ctx context.Context, file *excelize.F
 		row := rows[i]
 		rowNumber = i + 1
 
-		// Skip empty rows
-		if len(row) < 2 || row[0] == "" {
+		if visible, err := file.GetRowVisible(sheets[0], rowNumber); err == nil && !visible {
 			continue
 		}
 
+		// Skip empty rows
+		if len(row) < 2 || strings.TrimSpace(row[0]) == "" {
+			continue
+		}
 		importRow, err := s.parseRow(row, rowNumber)
 		if err != nil {
 			s.logger.Warn("failed to parse row", "row", rowNumber, "error", err)

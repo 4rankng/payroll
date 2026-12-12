@@ -167,18 +167,30 @@ type ImportFlexPayFileRequest struct {
 	ForMonth string `form:"forMonth" binding:"required,len=7"` // YYYY-MM
 }
 
+// FlexPayImportRowError records a row-level error encountered while importing
+// a flexible payroll workbook so the dialog can display exact failures.
+type FlexPayImportRowError struct {
+	Sheet     string `json:"sheet,omitempty"`
+	RowNumber int    `json:"rowNumber"`
+	CCCD      string `json:"cccd,omitempty"`
+	Fullname  string `json:"fullname,omitempty"`
+	Message   string `json:"message"`
+}
+
 // ImportFlexPayFileResult represents the import result statistics
 type ImportFlexPayFileResult struct {
-	ForMonth               string `json:"forMonth"`
-	TotalRows              int    `json:"totalRows"`
-	EmployeesCreated       int    `json:"employeesCreated"`
-	EmployeesSkipped       int    `json:"employeesSkipped"`
-	ProjectsCreated        int    `json:"projectsCreated"`
-	ProjectsSkipped        int    `json:"projectsSkipped"`
-	AssignmentsCreated     int    `json:"assignmentsCreated"`
-	AssignmentsSkipped     int    `json:"assignmentsSkipped"`
-	AdvancePaymentsCreated int    `json:"advancePaymentsCreated"`
-	AdvancePaymentsSkipped int    `json:"advancePaymentsSkipped"`
+	ForMonth               string                  `json:"forMonth"`
+	TotalRows              int                     `json:"totalRows"`
+	EmployeesCreated       int                     `json:"employeesCreated"`
+	EmployeesSkipped       int                     `json:"employeesSkipped"`
+	ProjectsCreated        int                     `json:"projectsCreated"`
+	ProjectsSkipped        int                     `json:"projectsSkipped"`
+	AssignmentsCreated     int                     `json:"assignmentsCreated"`
+	AssignmentsSkipped     int                     `json:"assignmentsSkipped"`
+	AdvancePaymentsCreated int                     `json:"advancePaymentsCreated"`
+	AdvancePaymentsSkipped int                     `json:"advancePaymentsSkipped"`
+	ErrorCount             int                     `json:"errorCount"`
+	Errors                 []FlexPayImportRowError `json:"errors,omitempty"`
 	// EmployeeZNSData holds employee data for ZNS notifications after successful import
 	EmployeeZNSData []EmployeeZNSData `json:"-"`
 }

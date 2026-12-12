@@ -126,10 +126,14 @@ func (h *AdvancePaymentHandler) GetImportJobStatus(c *gin.Context) {
 
 	percentage := calculatePercentage(progress.TotalRows, progress.ProcessedRows)
 	status := progress.Status
-	if percentage == 100 {
-		status = "completed"
-	} else if status == "pending" && percentage > 0 {
+	if status == "pending" && percentage > 0 {
 		status = "processing"
+	}
+	if status == "processing" && percentage >= 100 {
+		percentage = 99
+	}
+	if status == "completed" {
+		percentage = 100
 	}
 
 	resp := dto.ImportJobStatusResponse{
@@ -294,6 +298,8 @@ func (h *AdvancePaymentHandler) ImportFlexPayFile(c *gin.Context) {
 	if err := h.asynqClient.EnqueueImportJob(createdAsset.ID, forMonth); err != nil {
 		logger := observability.GetLogger()
 		logger.Error("failed to enqueue import job", "error", err, "asset_id", createdAsset.ID)
+		response.InternalServerError(c, "Không thể đưa file vào hàng đợi xử lý, vui lòng thử lại")
+		return
 	}
 
 	// Emit audit event for file import (non-blocking)

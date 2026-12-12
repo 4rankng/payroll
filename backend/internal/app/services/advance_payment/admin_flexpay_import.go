@@ -2,8 +2,10 @@ package advance_payment
 
 import (
 	"api-server/internal/pkg/clock"
+	"api-server/internal/pkg/excelkit"
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -41,24 +43,52 @@ func dedupeAdvancePayments(items []*domain.AdvancePayment) []*domain.AdvancePaym
 	return deduped
 }
 
-// detectColumnOffset examines the first few data rows to determine the column
-// layout. Old format has no branch column (phone at index 4); new format has
-// a branch/chi nhánh column at index 4 (non-numeric text like "Hải Phòng")
-// which shifts all subsequent columns by 1.
+// isRowHidden reports whether the 1-based Excel row is hidden (manual hide or
+// AutoFilter). Lookup errors default to visible so a malformed sheet attribute
+// never silently drops data.
+func isRowHidden(file *excelize.File, sheetName string, excelRow int) bool {
+	if file == nil {
+		return false
+	}
+	visible, err := file.GetRowVisible(sheetName, excelRow)
+	return err == nil && !visible
+}
+
+// isDataRowEmpty reports whether a row carries no data past column A (STT).
+// Blank rows and formatted-empty rows left behind after clearing/deleting rows
+// in Excel (e.g. accounting-formatted spaces in I/K) return true so they are
+// silently skipped instead of aborting the import or counting as errors.
+func isDataRowEmpty(row []string) bool {
+	for i := 1; i < len(row); i++ {
+		if strings.TrimSpace(row[i]) != "" {
+			return false
+		}
+	}
+	return true
+}
+
+// detectColumnOffset examines the header and first few visible non-empty data
+// rows to determine the column layout. Old format has no branch column (phone
+// at index 4); new format has a branch/chi nhánh column at index 4 (non-numeric
+// text like "Hải Phòng") which shifts all subsequent columns by 1.
 //
 // Returns 0 for old format, 1 for new format (with branch column).
-func detectColumnOffset(rows [][]string) int {
-	checkCount := 3
-	if len(rows)-1 < checkCount {
-		checkCount = len(rows) - 1
-	}
-	if checkCount <= 0 {
-		return 0
+func detectColumnOffset(file *excelize.File, sheetName string, rows [][]string) int {
+	if len(rows) > 0 && len(rows[0]) > 4 {
+		colEHeader := excelkit.NormalizeHeader(rows[0][4])
+		if strings.Contains(colEHeader, "chi nhánh") || strings.Contains(colEHeader, "công ty con") {
+			return 1
+		}
 	}
 
+	checked := 0
 	nonDigitCount := 0
-	for i := 1; i <= checkCount && i < len(rows); i++ {
+	for i := 1; i < len(rows) && checked < 3; i++ {
+		if isRowHidden(file, sheetName, i+1) || isDataRowEmpty(rows[i]) {
+			continue
+		}
 		row := rows[i]
+		checked++
 		if len(row) <= 4 {
 			continue
 		}
@@ -98,7 +128,7 @@ func detectColumnOffset(rows [][]string) int {
 func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, forMonth string, assetID uint, createdBy uint, uploadedAt time.Time, progressCB ProgressCallback) (*dto.ImportFlexPayFileResult, error) {
 	sheets := file.GetSheetList()
 	if len(sheets) == 0 {
-		return nil, errors.New("no sheets found in Excel file")
+		return nil, errors.New("file Excel không có sheet nào")
 	}
 
 	result := &dto.ImportFlexPayFileResult{
@@ -122,29 +152,37 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 	rowsBySheet := make(map[string][][]string, len(sheets))
 	importSheets := make([]string, 0, len(sheets))
 	for _, sheetName := range sheets {
+		if visible, err := file.GetSheetVisible(sheetName); err == nil && !visible {
+			continue
+		}
 		rows, err := file.GetRows(sheetName)
 		if err != nil || len(rows) == 0 || len(rows[0]) < 2 {
 			continue
 		}
-		colB := strings.ToLower(strings.TrimSpace(rows[0][1]))
+		colB := excelkit.NormalizeHeader(rows[0][1])
 		if strings.Contains(colB, "mã nhân viên") {
 			importSheets = append(importSheets, sheetName)
 			rowsBySheet[sheetName] = rows
 		}
 	}
 	if len(importSheets) == 0 {
-		return nil, errors.New("flexpay workbook has no importable sheets (expected column B header containing \"Mã nhân viên\")")
+		return nil, errors.New("không tìm thấy sheet bảng lương hợp lệ (cột B dòng tiêu đề phải chứa \"Mã nhân viên\")")
 	}
 
-	// Count total rows across the import sheets for progress tracking
+	// Count visible non-empty rows across the import sheets for progress tracking.
 	totalRows := 0
 	for _, sheetName := range importSheets {
 		for i := 1; i < len(rowsBySheet[sheetName]); i++ {
-			row := rowsBySheet[sheetName][i]
-			if len(row) > 1 && strings.TrimSpace(row[1]) != "" {
+			if isRowHidden(file, sheetName, i+1) {
+				continue
+			}
+			if !isDataRowEmpty(rowsBySheet[sheetName][i]) {
 				totalRows++
 			}
 		}
+	}
+	if totalRows == 0 {
+		return nil, errors.New("file không có dòng dữ liệu nào để nhập (tất cả các dòng đều trống hoặc bị ẩn)")
 	}
 
 	if progressCB != nil {
@@ -161,28 +199,52 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 	for _, sheetName := range importSheets {
 		rows := rowsBySheet[sheetName]
 
-		// Detect column layout by sniffing first data rows.
+		// Detect column layout from header or first visible data rows.
 		// New: E(4)=Branch(text), F(5)=Phone, ..., J(9)=Bank, K(10)=Amount
-		offset := detectColumnOffset(rows)
+		offset := detectColumnOffset(file, sheetName, rows)
 		s.logger.Info("detected column format", "sheet", sheetName, "has_branch_column", offset == 1)
 
-		for i := 1; i < len(rows); i++ {
-			row := rows[i]
+		recordRowError := func(rowNum int, cccd, fullName, msg string) {
+			result.Errors = append(result.Errors, dto.FlexPayImportRowError{
+				Sheet:     sheetName,
+				RowNumber: rowNum,
+				CCCD:      cccd,
+				Fullname:  fullName,
+				Message:   msg,
+			})
+			result.ErrorCount = len(result.Errors)
+		}
 
-			if len(row) < 2 {
+		for i := 1; i < len(rows); i++ {
+			excelRow := i + 1
+			if isRowHidden(file, sheetName, excelRow) {
 				continue
 			}
-
-			cccd := strings.TrimSpace(row[1])
-			if cccd == "" {
-				break // stop at empty row
+			row := rows[i]
+			if isDataRowEmpty(row) {
+				continue
 			}
 
 			result.TotalRows++
 
+			cccd := ""
+			if len(row) > 1 {
+				cccd = excelkit.Clean(row[1])
+			}
+			if cccd == "" {
+				s.logger.Warn("row missing CCCD", "sheet", sheetName, "row", excelRow)
+				recordRowError(excelRow, "", "", "Thiếu mã nhân viên / CCCD (cột B)")
+				processedRows++
+				if progressCB != nil {
+					progressCB(totalRows, processedRows)
+				}
+				continue
+			}
+
 			minCols := 9 + offset
 			if len(row) < minCols {
-				s.logger.Warn("row has insufficient columns", "sheet", sheetName, "row", i+1)
+				s.logger.Warn("row has insufficient columns", "sheet", sheetName, "row", excelRow, "got", len(row), "need", minCols)
+				recordRowError(excelRow, cccd, "", fmt.Sprintf("Thiếu cột dữ liệu (cần ít nhất %d cột, chỉ có %d cột)", minCols, len(row)))
 				processedRows++
 				if progressCB != nil {
 					progressCB(totalRows, processedRows)
@@ -193,10 +255,10 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			projectCode := strings.TrimSpace(row[2])
 			position := strings.TrimSpace(row[3])
 			// row[4] is phone (old, offset=0) or branch (new, offset=1)
-			mobile := strings.TrimSpace(row[4+offset])
+			mobile := excelkit.Clean(row[4+offset])
 			fullName := strings.TrimSpace(row[5+offset])
 			bankAccountName := strings.TrimSpace(row[6+offset])
-			bankAccountNumber := strings.TrimSpace(row[7+offset])
+			bankAccountNumber := excelkit.Clean(row[7+offset])
 			bankName := strings.TrimSpace(row[8+offset])
 
 			amountIdx := 9 + offset
@@ -205,9 +267,16 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 				hanMucStr := strings.TrimSpace(row[amountIdx])
 				if hanMucStr != "" && hanMucStr != "0" {
 					parsed, err := parseCommaNumber(hanMucStr)
-					if err == nil {
-						hanMuc = uint64(parsed)
+					if err != nil {
+						s.logger.Warn("row has invalid advance limit", "sheet", sheetName, "row", excelRow, "value", hanMucStr, "error", err)
+						recordRowError(excelRow, cccd, fullName, fmt.Sprintf("Hạn mức ứng không hợp lệ: %q", hanMucStr))
+						processedRows++
+						if progressCB != nil {
+							progressCB(totalRows, processedRows)
+						}
+						continue
 					}
+					hanMuc = parsed
 				}
 			}
 
@@ -216,6 +285,14 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			}
 
 			if projectCode == "" || fullName == "" {
+				var missing []string
+				if projectCode == "" {
+					missing = append(missing, "dự án/bộ phận (cột C)")
+				}
+				if fullName == "" {
+					missing = append(missing, "họ và tên")
+				}
+				recordRowError(excelRow, cccd, fullName, fmt.Sprintf("Thiếu thông tin bắt buộc: %s", strings.Join(missing, ", ")))
 				processedRows++
 				if progressCB != nil {
 					progressCB(totalRows, processedRows)
@@ -226,6 +303,7 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			project, projectCreated, err := s.getOrCreateProject(ctx, projectCode, createdBy)
 			if err != nil {
 				s.logger.Warn("failed to get/create project", "code", projectCode, "error", err)
+				recordRowError(excelRow, cccd, fullName, fmt.Sprintf("Lỗi tạo/tìm dự án %q: %v", projectCode, err))
 				processedRows++
 				if progressCB != nil {
 					progressCB(totalRows, processedRows)
@@ -241,6 +319,7 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			employee, employeeCreated, _, err := s.getOrCreateEmployee(ctx, cccd, fullName, bankAccountNumber, bankAccountName, bankName, mobile, createdBy)
 			if err != nil {
 				s.logger.Warn("failed to get/create employee", "cccd", cccd, "error", err)
+				recordRowError(excelRow, cccd, fullName, fmt.Sprintf("Lỗi tạo/cập nhật nhân viên: %v", err))
 				processedRows++
 				if progressCB != nil {
 					progressCB(totalRows, processedRows)
@@ -256,6 +335,7 @@ func (s *Service) ImportFlexPayFile(ctx context.Context, file *excelize.File, fo
 			assignment, assignmentCreated, err := s.getOrCreateAssignment(ctx, project.ID, employee.ID, cccd, fullName, position, createdBy)
 			if err != nil {
 				s.logger.Warn("failed to get/create assignment", "project_id", project.ID, "employee_id", employee.ID, "error", err)
+				recordRowError(excelRow, cccd, fullName, fmt.Sprintf("Lỗi tạo phân công: %v", err))
 				processedRows++
 				if progressCB != nil {
 					progressCB(totalRows, processedRows)
@@ -549,12 +629,27 @@ func (s *Service) resolveBankID(ctx context.Context, bankName string) *uint {
 }
 
 func parseCommaNumber(s string) (uint64, error) {
-	cleaned := strings.ReplaceAll(s, ",", "")
+	cleaned := strings.TrimSpace(s)
+	cleaned = strings.TrimSuffix(cleaned, "₫")
+	cleaned = strings.TrimSuffix(cleaned, "đ")
+	cleaned = strings.TrimSuffix(cleaned, "Đ")
 	cleaned = strings.TrimSpace(cleaned)
-
-	var result uint64
-	_, err := fmt.Sscanf(cleaned, "%d", &result)
-	return result, err
+	if cleaned == "" || cleaned == "-" {
+		return 0, nil
+	}
+	cleaned = strings.ReplaceAll(cleaned, ",", "")
+	cleaned = strings.ReplaceAll(cleaned, " ", "")
+	if idx := strings.IndexByte(cleaned, '.'); idx >= 0 {
+		frac := cleaned[idx+1:]
+		if frac != "" && strings.Trim(frac, "0") == "" {
+			cleaned = cleaned[:idx]
+		}
+	}
+	result, err := strconv.ParseUint(cleaned, 10, 64)
+	if err != nil {
+		return 0, fmt.Errorf("invalid number %q: %w", s, err)
+	}
+	return result, nil
 }
 
 // getOrCreateAssignment returns the existing active assignment (creating one if

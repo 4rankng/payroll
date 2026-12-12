@@ -1,20 +1,24 @@
 package advance_payment
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/xuri/excelize/v2"
 
 	"api-server/internal/app/services/employee"
+	"api-server/internal/app/services/user"
 	"api-server/internal/domain"
 	"api-server/internal/pkg/clock"
+	"api-server/internal/pkg/excelkit"
 )
-
 // TestDedupeAdvancePayments_LastWriteWins reproduces the flexible payroll
 // template shape the ops team uses: the same employee can appear in multiple
 // sheets within one workbook (e.g. "UL" then "UL (2)"), and the trailing
@@ -302,4 +306,323 @@ type flexpayImportTimesheetRepo struct {
 
 func (f *flexpayImportTimesheetRepo) GetLatestTimesheetDateByEmployeeID(_ context.Context, _ uint) (*time.Time, error) {
 	return nil, nil
+}
+
+func TestImportFlexPayFile_SkipsHiddenAndFormattedEmptyRowsAndReportsRealErrors(t *testing.T) {
+	project := &domain.Project{ID: 10, Code: "LGD"}
+	userID := uint(77)
+	existingEmp := &domain.Employee{
+		ID: 1, Fullname: "Lê Thị Sáng", CCCD: "045307003260",
+		Mobile: "0762687101", BankAccountNumber: "1762687101",
+		BankAccountName: "Lê Thị Sáng", UserID: &userID,
+	}
+
+	employeeRepo := &flexpayImportEmployeeRepo{
+		byCCCD: map[string]*domain.Employee{existingEmp.CCCD: existingEmp},
+	}
+	projectRepo := &flexpayImportProjectRepo{byCode: map[string]*domain.Project{"LGD": project}}
+	projectEmployeeRepo := &flexpayImportProjectEmployeeRepo{
+		byProjectEmployee: map[string]*domain.ProjectEmployee{
+			fmt.Sprintf("%d:%d", project.ID, existingEmp.ID): {
+				ProjectID: project.ID, EmployeeID: existingEmp.ID,
+				PaymentSchedule: string(domain.PaymentScheduleFlexible),
+			},
+		},
+	}
+	advanceRepo := &flexpayImportAdvanceRepo{}
+	empService := employee.NewEmployeeService(&employee.Config{
+		EmployeeRepo:  employeeRepo,
+		TimesheetRepo: &flexpayImportTimesheetRepo{},
+	})
+	svc := NewService(&Config{
+		AdvancePaymentRepo:  advanceRepo,
+		EmployeeRepo:        employeeRepo,
+		ProjectRepo:         projectRepo,
+		ProjectEmployeeRepo: projectEmployeeRepo,
+		EmployeeService:     empService,
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	_ = f.SetSheetName("Sheet1", "UL")
+
+	headers := []string{
+		"STT", "*Mã nhân viên được cấp bởi công ty", "Bộ phận làm việc", "Chức vụ công việc",
+		"Trường hợp công ty có nhiều chi nhánh hoặc công ty con cần cung cấp thêm chi nhánh",
+		"Số điện thoại NLD cung cấp cho công ty", "Họ và tên trên hợp đồng lao động",
+		"Tài khoản nhận lương", "Số tài khoản nhận lương", "Ngân hàng nhận lương",
+		"Mức thu nhập tích lũy tạm tính tới thời điểm hiện tại",
+	}
+	for c, h := range headers {
+		cell, _ := excelize.CoordinatesToCellName(c+1, 1)
+		_ = f.SetCellValue("UL", cell, h)
+	}
+
+	// Row 2: hidden row (must be skipped completely, NOT imported, NOT an error).
+	row2 := []string{"1", "099999999999", "LGD", "NV", "Hải Phòng", "0900000001", "Người Bị Ẩn", "Người Bị Ẩn", "1111111111", "", "9999999"}
+	// Row 3: formatted-empty row (accounting spaces in I and K).
+	row3 := []string{"", "", "", "", "", "", "", "", "  ", "", "  "}
+	// Row 4: STT-only empty template row.
+	row4 := []string{"4", "", "", "", "", "", "", "", "", "", ""}
+	// Row 5: valid LGD row AFTER hidden & empty rows.
+	row5 := []string{"2", "045307003260", "LGD", "Nhân viên sản xuất", "Hải Phòng", "0762687101", "Lê Thị Sáng", "Lê Thị Sáng", " 1762687101 ", "", " 1,500,000 ₫ "}
+	// Row 6: real error row — non-empty row with invalid amount.
+	row6 := []string{"3", "045307003260", "LGD", "Nhân viên sản xuất", "Hải Phòng", "0762687101", "Lê Thị Sáng", "Lê Thị Sáng", "1762687101", "", "khong-hop-le"}
+	// Row 7: real error row — non-empty row missing CCCD.
+	row7 := []string{"4", "", "LGD", "Nhân viên sản xuất", "Hải Phòng", "0762687102", "Thiếu CCCD", "Thiếu CCCD", "1762687102", "", "500000"}
+	// Row 8: trailing formatted-empty row.
+	row8 := []string{"", "", "", "", "", "", "", "", "  ", "", "  "}
+
+	for rIdx, row := range [][]string{row2, row3, row4, row5, row6, row7, row8} {
+		for c, val := range row {
+			cell, _ := excelize.CoordinatesToCellName(c+1, rIdx+2)
+			_ = f.SetCellValue("UL", cell, val)
+		}
+	}
+	if err := f.SetRowVisible("UL", 2, false); err != nil {
+		t.Fatalf("SetRowVisible(2, false): %v", err)
+	}
+
+	res, err := svc.ImportFlexPayFile(context.Background(), f, "2026-12", 55, 1, time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC), nil)
+	if err != nil {
+		t.Fatalf("ImportFlexPayFile returned error: %v", err)
+	}
+
+	if res.TotalRows != 3 {
+		t.Fatalf("TotalRows = %d, want 3 (only visible non-empty rows 5, 6, 7)", res.TotalRows)
+	}
+	if res.AdvancePaymentsCreated != 1 || len(advanceRepo.upserted) != 1 {
+		t.Fatalf("AdvancePaymentsCreated = %d (upserted=%d), want 1", res.AdvancePaymentsCreated, len(advanceRepo.upserted))
+	}
+	if advanceRepo.upserted[0].MaxAdvAmount != 1_500_000 {
+		t.Fatalf("MaxAdvAmount = %d, want 1500000", advanceRepo.upserted[0].MaxAdvAmount)
+	}
+	if res.ErrorCount != 2 || len(res.Errors) != 2 {
+		t.Fatalf("Errors = %+v (count=%d), want 2 errors for rows 6 and 7", res.Errors, res.ErrorCount)
+	}
+	if res.Errors[0].RowNumber != 6 || !strings.Contains(res.Errors[0].Message, "Hạn mức ứng không hợp lệ") {
+		t.Fatalf("Errors[0] = %+v, want row 6 invalid amount", res.Errors[0])
+	}
+	if res.Errors[1].RowNumber != 7 || !strings.Contains(res.Errors[1].Message, "Thiếu mã nhân viên") {
+		t.Fatalf("Errors[1] = %+v, want row 7 missing CCCD", res.Errors[1])
+	}
+}
+
+func TestImportFlexPayFile_AllHiddenOrEmptyReturnsError(t *testing.T) {
+	svc := NewService(&Config{}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	f := excelize.NewFile()
+	defer func() { _ = f.Close() }()
+	_ = f.SetSheetName("Sheet1", "UL")
+	_ = f.SetCellValue("UL", "B1", "Mã nhân viên")
+	_ = f.SetCellValue("UL", "B2", "045307003260")
+	_ = f.SetRowVisible("UL", 2, false)
+	_ = f.SetCellValue("UL", "I3", "  ")
+
+	if _, err := svc.ImportFlexPayFile(context.Background(), f, "2026-12", 1, 1, time.Now(), nil); err == nil {
+		t.Fatal("expected error when every row is hidden or blank")
+	}
+}
+
+func TestImportFlexPayFile_LGDFixtures(t *testing.T) {
+	cases := []struct {
+		path         string
+		wantRows     int
+		wantCCCD     string
+		wantAmount   uint64
+		checkSingle  bool
+	}{
+		{
+			path:        "/tmp/lgd-batch1b.xlsx",
+			wantRows:    1,
+			wantCCCD:    "045307003260",
+			wantAmount:  1_500_000,
+			checkSingle: true,
+		},
+		{
+			path:     "/tmp/lgd-0512.xlsx",
+			wantRows: 219,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.path, func(t *testing.T) {
+			rawBytes, err := os.ReadFile(tc.path)
+			if err != nil {
+				t.Skipf("fixture %s not present: %v", tc.path, err)
+			}
+			xf, err := excelkit.OpenReader(bytes.NewReader(rawBytes))
+			if err != nil {
+				t.Fatalf("excelkit.OpenReader(%s): %v", tc.path, err)
+			}
+			defer func() { _ = xf.Close() }()
+
+			empRepo := &fixtureEmployeeRepo{byCCCD: map[string]*domain.Employee{}}
+			projRepo := &fixtureProjectRepo{byCode: map[string]*domain.Project{}}
+			peRepo := &fixtureProjectEmployeeRepo{byKey: map[string]*domain.ProjectEmployee{}}
+			advRepo := &flexpayImportAdvanceRepo{}
+			userRepo := &fixtureUserRepo{}
+			bankRepo := &fixtureBankRepo{}
+			evBus := &fixtureEventBus{}
+			userSvc := user.NewUserService(userRepo, nil, evBus, "test-secret", "test-salt", nil)
+			empSvc := employee.NewEmployeeService(&employee.Config{
+				EmployeeRepo:       empRepo,
+				UserRepo:           userRepo,
+				UserService:        userSvc,
+				BankRepo:           bankRepo,
+				TimesheetRepo:      &flexpayImportTimesheetRepo{},
+				TransactionManager: &fixtureTxMgr{},
+				Events:             evBus,
+			})
+
+			svc := NewService(&Config{
+				AdvancePaymentRepo:  advRepo,
+				EmployeeRepo:        empRepo,
+				ProjectRepo:         projRepo,
+				ProjectEmployeeRepo: peRepo,
+				EmployeeService:     empSvc,
+			}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+
+			res, err := svc.ImportFlexPayFile(context.Background(), xf, "2026-12", 99, 1, time.Date(2026, 12, 12, 10, 0, 0, 0, time.UTC), nil)
+			if err != nil {
+				t.Fatalf("ImportFlexPayFile(%s): %v", tc.path, err)
+			}
+			if res.ErrorCount != 0 || len(res.Errors) != 0 {
+				t.Fatalf("unexpected row errors: %+v", res.Errors)
+			}
+			if res.TotalRows != tc.wantRows {
+				t.Fatalf("TotalRows = %d, want %d", res.TotalRows, tc.wantRows)
+			}
+			if res.EmployeesCreated != tc.wantRows {
+				t.Fatalf("EmployeesCreated = %d, want %d", res.EmployeesCreated, tc.wantRows)
+			}
+			if res.AdvancePaymentsCreated != tc.wantRows || len(advRepo.upserted) != tc.wantRows {
+				t.Fatalf("AdvancePaymentsCreated = %d (upserted=%d), want %d", res.AdvancePaymentsCreated, len(advRepo.upserted), tc.wantRows)
+			}
+			if tc.checkSingle {
+				emp, ok := empRepo.byCCCD[tc.wantCCCD]
+				if !ok {
+					t.Fatalf("employee %s not created (leading 0 preserved?)", tc.wantCCCD)
+				}
+				if emp.CCCD != tc.wantCCCD || emp.BankAccountNumber != "1762687101" || emp.Mobile != "0762687101" {
+					t.Fatalf("unexpected employee fields: %+v", emp)
+				}
+				if advRepo.upserted[0].MaxAdvAmount != tc.wantAmount {
+					t.Fatalf("MaxAdvAmount = %d, want %d", advRepo.upserted[0].MaxAdvAmount, tc.wantAmount)
+				}
+			}
+		})
+	}
+}
+
+type fixtureEventBus struct{ domain.EventBus }
+
+func (e *fixtureEventBus) Publish(_ context.Context, _ ...domain.DomainEvent) error { return nil }
+
+type fixtureBankRepo struct{ domain.BankRepository }
+
+func (r *fixtureBankRepo) SearchByBranchName(_ context.Context, name string, _ int) ([]*domain.Bank, error) {
+	return []*domain.Bank{{ID: 15, BranchName: name}}, nil
+}
+func (r *fixtureBankRepo) GetByID(_ context.Context, id uint) (*domain.Bank, error) {
+	return &domain.Bank{ID: id, BranchName: "MB"}, nil
+}
+
+type fixtureTxMgr struct{}
+
+func (m *fixtureTxMgr) WithTransaction(ctx context.Context, fn func(context.Context) error) error {
+	return fn(ctx)
+}
+func (m *fixtureTxMgr) WithTransactionResult(ctx context.Context, fn func(context.Context) (any, error)) (any, error) {
+	return fn(ctx)
+}
+
+type fixtureEmployeeRepo struct {
+	domain.EmployeeRepository
+	byCCCD map[string]*domain.Employee
+	nextID uint
+}
+
+func (r *fixtureEmployeeRepo) GetByCCCD(_ context.Context, cccd string) (*domain.Employee, error) {
+	if e, ok := r.byCCCD[cccd]; ok {
+		return e, nil
+	}
+	return nil, domain.NewNotFoundError("nhân viên")
+}
+func (r *fixtureEmployeeRepo) ListByMobile(_ context.Context, _ string) ([]*domain.Employee, error) {
+	return nil, nil
+}
+func (r *fixtureEmployeeRepo) ExistsByCCCD(_ context.Context, cccd string) (bool, error) {
+	_, ok := r.byCCCD[cccd]
+	return ok, nil
+}
+func (r *fixtureEmployeeRepo) Create(_ context.Context, e *domain.Employee) error {
+	r.nextID++
+	e.ID = r.nextID
+	r.byCCCD[e.CCCD] = e
+	return nil
+}
+func (r *fixtureEmployeeRepo) Update(_ context.Context, e *domain.Employee) error {
+	r.byCCCD[e.CCCD] = e
+	return nil
+}
+
+type fixtureUserRepo struct {
+	domain.UserRepository
+	nextID uint
+}
+
+func (r *fixtureUserRepo) GetByID(_ context.Context, _ uint) (*domain.User, error) {
+	return nil, domain.NewNotFoundError("user")
+}
+func (r *fixtureUserRepo) GetByUsername(_ context.Context, _ string) (*domain.User, error) {
+	return nil, domain.NewNotFoundError("user")
+}
+func (r *fixtureUserRepo) ExistsByUsername(_ context.Context, _ string) (bool, error) {
+	return false, nil
+}
+func (r *fixtureUserRepo) GetUsernamesByPrefix(_ context.Context, _ string) ([]string, error) {
+	return nil, nil
+}
+func (r *fixtureUserRepo) Create(_ context.Context, u *domain.User) error {
+	r.nextID++
+	u.ID = r.nextID
+	return nil
+}
+
+type fixtureProjectRepo struct {
+	domain.ProjectRepository
+	byCode map[string]*domain.Project
+	nextID uint
+}
+
+func (r *fixtureProjectRepo) GetByCode(_ context.Context, code string) (*domain.Project, error) {
+	if p, ok := r.byCode[code]; ok {
+		return p, nil
+	}
+	return nil, domain.NewNotFoundError("dự án")
+}
+func (r *fixtureProjectRepo) Create(_ context.Context, p *domain.Project) error {
+	r.nextID++
+	p.ID = r.nextID
+	r.byCode[p.Code] = p
+	return nil
+}
+
+type fixtureProjectEmployeeRepo struct {
+	domain.ProjectEmployeeRepository
+	byKey  map[string]*domain.ProjectEmployee
+	nextID uint
+}
+
+func (r *fixtureProjectEmployeeRepo) GetActiveAssignmentByProjectAndEmployee(_ context.Context, pid, eid uint) (*domain.ProjectEmployee, error) {
+	if a, ok := r.byKey[fmt.Sprintf("%d:%d", pid, eid)]; ok {
+		return a, nil
+	}
+	return nil, domain.NewNotFoundError("assignment")
+}
+func (r *fixtureProjectEmployeeRepo) Create(_ context.Context, a *domain.ProjectEmployee) error {
+	r.nextID++
+	a.ID = r.nextID
+	r.byKey[fmt.Sprintf("%d:%d", a.ProjectID, a.EmployeeID)] = a
+	return nil
 }

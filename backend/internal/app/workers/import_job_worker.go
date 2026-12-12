@@ -47,6 +47,8 @@ func (w *ImportJobWorker) ProcessJob(ctx context.Context, jobID uint, forMonth s
 	defer func() {
 		if r := recover(); r != nil {
 			w.logger.Error("panic in import job processing", "job_id", jobID, "panic", r)
+			msg := fmt.Sprintf("Lỗi hệ thống khi xử lý file: %v", r)
+			_ = w.importProgressSvc.MarkAsFailed(ctx, jobID, msg)
 			err = fmt.Errorf("panic in import job processing: %v", r)
 		}
 	}()
@@ -82,7 +84,7 @@ func (w *ImportJobWorker) processJob(ctx context.Context, jobID uint, forMonth s
 	// Process the Excel file
 	result, err := w.processExcelFile(ctx, asset, forMonth)
 	if err != nil {
-		w.markJobFailed(ctx, asset, fmt.Sprintf("Failed to process file: %v", err))
+		w.markJobFailed(ctx, asset, err.Error())
 		return err
 	}
 
@@ -102,6 +104,7 @@ func (w *ImportJobWorker) processJob(ctx context.Context, jobID uint, forMonth s
 			}
 		}
 		if err := w.notificationSvc.ScheduleImportRecipients(ctx, asset.ID, recipients); err != nil {
+			w.markJobFailed(ctx, asset, fmt.Sprintf("Lỗi lập lịch gửi thông báo: %v", err))
 			return fmt.Errorf("schedule salary notifications: %w", err)
 		}
 	}
@@ -171,7 +174,7 @@ func (w *ImportJobWorker) processExcelFile(ctx context.Context, asset *domain.As
 	// advance_payment_imports.
 	result, err := w.importService.ImportFlexPayFile(ctx, xlsxFile, forMonth, asset.ID, createdBy, asset.CreatedAt, progressCB)
 	if err != nil {
-		return nil, fmt.Errorf("failed to import flex pay file: %w", err)
+		return nil, err
 	}
 
 	return result, nil

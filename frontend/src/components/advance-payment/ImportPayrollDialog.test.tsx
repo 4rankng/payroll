@@ -19,14 +19,24 @@ vi.mock('@/hooks/api/useSettings', () => ({
 
 vi.mock('./FileDropZone', () => ({
   FileDropZone: ({ onFileChange }: { onFileChange: (file: File) => void }) => (
-    <button
-      type="button"
-      onClick={() => onFileChange(new File(['UL'], 'lgd.xlsx', {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
-      }))}
-    >
-      Chọn tệp thử nghiệm
-    </button>
+    <div>
+      <button
+        type="button"
+        onClick={() => onFileChange(new File(['UL'], 'lgd.xlsx', {
+          type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        }))}
+      >
+        Chọn tệp thử nghiệm
+      </button>
+      <button
+        type="button"
+        onClick={() => onFileChange(new File(['bad'], 'legacy.xls', {
+          type: 'application/vnd.ms-excel',
+        }))}
+      >
+        Chọn tệp sai định dạng
+      </button>
+    </div>
   ),
 }));
 
@@ -62,6 +72,81 @@ describe('ImportPayrollDialog', () => {
     expect(screen.getByText('Kỳ lương')).toBeInTheDocument();
     // Months render as a Select dropdown, not standalone MM/2026 buttons.
     expect(screen.queryByRole('button', { name: /\/2026/ })).not.toBeInTheDocument();
+  });
+
+  it('keeps dialog open and shows inline error message when import fails', async () => {
+    mutate.mockReset();
+    mutate.mockImplementation((_formData: FormData, callbacks?: { onError?: (err: unknown) => void }) => {
+      callbacks?.onError?.(new Error('Không tìm thấy sheet bảng lương hợp lệ'));
+    });
+    const onOpenChange = vi.fn();
+
+    render(<ImportPayrollDialog open onOpenChange={onOpenChange} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn tệp thử nghiệm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập' }));
+
+    await waitFor(() => {
+      expect(screen.getByRole('alert')).toHaveTextContent('Không tìm thấy sheet bảng lương hợp lệ');
+    });
+    expect(onOpenChange).not.toHaveBeenCalledWith(false);
+  });
+
+  it('shows inline validation error when a non-xlsx file is selected', () => {
+    mutate.mockReset();
+    render(<ImportPayrollDialog open onOpenChange={vi.fn()} />);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn tệp sai định dạng' }));
+
+    expect(screen.getByRole('alert')).toHaveTextContent('File phải có định dạng .xlsx');
+    expect(mutate).not.toHaveBeenCalled();
+  });
+
+  it('renders row-level errors and advance limit count on the result view', async () => {
+    mutate.mockReset();
+    mutate.mockImplementation((_formData: FormData, callbacks?: { onSuccess?: (res: unknown) => void }) => {
+      callbacks?.onSuccess?.({
+        id: 42,
+        status: 'completed',
+        forMonth: '2026-12',
+        filename: 'lgd-batch1b.xlsx',
+        totalRows: 2,
+        processedRows: 2,
+        percentage: 100,
+        createdAt: '2026-12-12T10:00:00Z',
+        result: {
+          forMonth: '2026-12',
+          totalRows: 2,
+          employeesCreated: 1,
+          employeesSkipped: 0,
+          projectsCreated: 1,
+          projectsSkipped: 0,
+          assignmentsCreated: 1,
+          assignmentsSkipped: 0,
+          advancePaymentsCreated: 1,
+          advancePaymentsSkipped: 0,
+          errorCount: 1,
+          errors: [
+            {
+              sheet: 'UL',
+              rowNumber: 6,
+              cccd: '045307003260',
+              fullname: 'Lê Thị Sáng',
+              message: 'Hạn mức ứng không hợp lệ: "abc"',
+            },
+          ],
+        },
+      });
+    });
+
+    render(<ImportPayrollDialog open onOpenChange={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Chọn tệp thử nghiệm' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Nhập' }));
+
+    await waitFor(() => {
+      expect(screen.getByText('Hạn mức ứng đã cập nhật')).toBeInTheDocument();
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('UL · Dòng 6 · 045307003260 · Lê Thị Sáng');
+    expect(screen.getByRole('alert')).toHaveTextContent('Hạn mức ứng không hợp lệ: "abc"');
   });
 });
 

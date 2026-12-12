@@ -233,7 +233,7 @@ class AdvancePaymentService {
     // Start the import job
     const startResponse = await this.importFlexTemplate(formData);
     if (!startResponse.data) {
-      throw new Error("Failed to start import job");
+      throw new Error(startResponse.message || "Không thể bắt đầu tác vụ nhập bảng lương");
     }
 
     const jobId = startResponse.data.id;
@@ -265,14 +265,14 @@ class AdvancePaymentService {
       }
 
       if (status === "failed") {
-        throw new Error(error || "Import failed");
+        throw new Error(error || "Nhập bảng lương thất bại");
       }
 
       // Wait before next poll
       await new Promise((resolve) => setTimeout(resolve, pollInterval));
     }
 
-    throw new Error("Import timed out");
+    throw new Error("Quá thời gian chờ xử lý file bảng lương");
   }
 
   /**
@@ -479,7 +479,8 @@ class AdvancePaymentService {
       }
 
       if (status.status === "failed") {
-        throw new Error("Import failed");
+        const detail = status.errors?.[0]?.message;
+        throw new Error(detail || "Nhập danh sách nhân viên thất bại");
       }
 
       // Wait before next poll

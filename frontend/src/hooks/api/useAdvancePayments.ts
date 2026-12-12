@@ -358,9 +358,17 @@ export function useImportFlexTemplate(options?: ImportPollingOptions) {
 
       const result = response.result;
       if (result) {
-        showSuccessNotification(
-          `Nhập file thành công: ${result.totalRows} dòng, ${result.employeesCreated} nhân viên mới, ${result.assignmentsCreated} phân công mới`,
-        );
+        const errorCount = result.errorCount ?? result.errors?.length ?? 0;
+        const limitCount = result.advancePaymentsCreated ?? 0;
+        if (errorCount > 0) {
+          showSuccessNotification(
+            `Đã xử lý ${result.totalRows} dòng: ${result.employeesCreated} NV mới, ${limitCount} hạn mức ứng, ${errorCount} dòng lỗi`,
+          );
+        } else {
+          showSuccessNotification(
+            `Nhập file thành công: ${result.totalRows} dòng, ${result.employeesCreated} nhân viên mới, ${limitCount} hạn mức ứng`,
+          );
+        }
       }
     },
   });

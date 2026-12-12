@@ -316,6 +316,17 @@ export interface AdvancePaymentFileHistoryItem {
 }
 
 /**
+ * Row-level error from flexible payroll import
+ */
+export interface FlexPayImportRowError {
+  sheet?: string;
+  rowNumber: number;
+  cccd?: string;
+  fullname?: string;
+  message: string;
+}
+
+/**
  * Import flex template response
  */
 export interface ImportFlexTemplateResponse {
@@ -327,6 +338,10 @@ export interface ImportFlexTemplateResponse {
   projectsSkipped: number;
   assignmentsCreated: number;
   assignmentsSkipped: number;
+  advancePaymentsCreated?: number;
+  advancePaymentsSkipped?: number;
+  errorCount?: number;
+  errors?: FlexPayImportRowError[];
 }
 
 /**

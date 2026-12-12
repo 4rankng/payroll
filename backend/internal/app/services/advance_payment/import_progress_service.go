@@ -3,6 +3,7 @@ package advance_payment
 import (
 	"api-server/internal/pkg/clock"
 	"context"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -46,14 +47,9 @@ func (s *ImportProgressService) UpdateProgress(ctx context.Context, assetID uint
 	progress.ProcessedRows = processedRows
 	progress.UpdatedAt = clock.Now()
 
-	if totalRows > 0 {
-		if processedRows >= totalRows {
-			progress.Status = "completed"
-		} else if processedRows > 0 {
-			progress.Status = "processing"
-		}
+	if totalRows > 0 && processedRows > 0 && progress.Status == "pending" {
+		progress.Status = "processing"
 	}
-
 	return s.cache.Set(ctx, s.progressKey(assetID), progress, 24*time.Hour)
 }
 
@@ -61,7 +57,10 @@ func (s *ImportProgressService) UpdateProgress(ctx context.Context, assetID uint
 func (s *ImportProgressService) MarkAsFailed(ctx context.Context, assetID uint, errorMessage string) error {
 	var progress infra.ImportProgress
 	if err := s.cache.Get(ctx, s.progressKey(assetID), &progress); err != nil {
-		return fmt.Errorf("failed to get current progress: %w", err)
+		progress = infra.ImportProgress{
+			AssetID:   assetID,
+			StartedAt: clock.Now(),
+		}
 	}
 
 	progress.Status = "failed"
@@ -84,10 +83,21 @@ func (s *ImportProgressService) GetProgress(ctx context.Context, assetID uint) (
 func (s *ImportProgressService) CompleteImport(ctx context.Context, assetID uint, result interface{}) error {
 	var progress infra.ImportProgress
 	if err := s.cache.Get(ctx, s.progressKey(assetID), &progress); err != nil {
-		return fmt.Errorf("failed to get current progress: %w", err)
+		progress = infra.ImportProgress{
+			AssetID:   assetID,
+			StartedAt: clock.Now(),
+		}
+	}
+
+	if result != nil {
+		if resultJSON, err := json.Marshal(result); err == nil {
+			resultStr := string(resultJSON)
+			progress.Result = &resultStr
+		}
 	}
 
 	progress.Status = "completed"
+	progress.Error = nil
 	progress.UpdatedAt = clock.Now()
 
 	return s.cache.Set(ctx, s.progressKey(assetID), progress, 24*time.Hour)
